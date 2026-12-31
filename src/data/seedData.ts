@@ -1,0 +1,575 @@
+import type {
+  AttendanceRecord,
+  ExpenseRecord,
+  FoodWasteRecord,
+  KitchenConfig,
+  KitchenOrder,
+  PrepTask,
+  Recipe,
+  SalesHistoryPoint,
+  StockItem,
+} from '../types/kitchen';
+
+export const CHEF_AVATAR_URL = '/src/assets/images/chef_avatar_portrait_1798755461424.jpg';
+export const IMG_NASGOR = '/src/assets/images/dish_nasi_goreng_1798755460673.jpg';
+export const IMG_AYAM_BAKAR = '/src/assets/images/dish_ayam_bakar_1798755460860.jpg';
+export const IMG_SOTO_AYAM = '/src/assets/images/dish_soto_ayam_1798755460951.jpg';
+export const IMG_ES_TEH = '/src/assets/images/dish_es_teh_manis_1798755461076.jpg';
+
+export function getTodayStr(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function addDaysStr(baseStr: string, deltaDays: number): string {
+  const d = new Date(`${baseStr}T12:00:00`);
+  d.setDate(d.getDate() + deltaDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export const INITIAL_CONFIG: KitchenConfig = {
+  name: 'Dapur Nusantara Bistro',
+  lat: -6.2088,
+  lng: 106.8456,
+  radiusMeters: 200,
+  headChefPhone: '6281234567890',
+  shiftStart: '07:00',
+  shiftEnd: '15:00',
+};
+
+export function createSeedStock(): StockItem[] {
+  const today = getTodayStr();
+  return [
+    {
+      id: 'st-beras',
+      name: 'Beras Pandan Wangi',
+      quantity: 18,
+      minQuantity: 8,
+      unit: 'Kg',
+      expiryDate: addDaysStr(today, 90),
+      storage: 'Dry Store',
+      unitCost: 16000,
+      updatedAt: today,
+    },
+    {
+      id: 'st-ayam',
+      name: 'Ayam Fillet Paha',
+      quantity: 3.5,
+      minQuantity: 5,
+      unit: 'Kg',
+      expiryDate: addDaysStr(today, 2),
+      storage: 'Chiller',
+      unitCost: 44000,
+      updatedAt: today,
+    },
+    {
+      id: 'st-telur',
+      name: 'Telur Ayam Negeri',
+      quantity: 42,
+      minQuantity: 20,
+      unit: 'Pcs',
+      expiryDate: addDaysStr(today, 10),
+      storage: 'Chiller',
+      unitCost: 2200,
+      updatedAt: today,
+    },
+    {
+      id: 'st-bawang',
+      name: 'Bawang Merah Kupas',
+      quantity: 1.2,
+      minQuantity: 2,
+      unit: 'Kg',
+      expiryDate: addDaysStr(today, 6),
+      storage: 'Dry Store',
+      unitCost: 38000,
+      updatedAt: today,
+    },
+    {
+      id: 'st-kecap',
+      name: 'Kecap Manis Premium',
+      quantity: 0,
+      minQuantity: 2,
+      unit: 'Liter',
+      expiryDate: addDaysStr(today, 120),
+      storage: 'Dry Store',
+      unitCost: 32000,
+      updatedAt: today,
+    },
+    {
+      id: 'st-sambal',
+      name: 'Cabai Rawit Merah',
+      quantity: 0.8,
+      minQuantity: 1.5,
+      unit: 'Kg',
+      expiryDate: addDaysStr(today, 1),
+      storage: 'Chiller',
+      unitCost: 65000,
+      updatedAt: today,
+    },
+    {
+      id: 'st-teh',
+      name: 'Daun Teh Melati',
+      quantity: 4,
+      minQuantity: 2,
+      unit: 'Pack',
+      expiryDate: addDaysStr(today, 60),
+      storage: 'Dry Store',
+      unitCost: 24000,
+      updatedAt: today,
+    },
+    {
+      id: 'st-gula',
+      name: 'Gula Pasir',
+      quantity: 9,
+      minQuantity: 4,
+      unit: 'Kg',
+      expiryDate: addDaysStr(today, 180),
+      storage: 'Dry Store',
+      unitCost: 18500,
+      updatedAt: today,
+    },
+    {
+      id: 'st-jeruk',
+      name: 'Jeruk Nipis Segar',
+      quantity: 15,
+      minQuantity: 10,
+      unit: 'Pcs',
+      expiryDate: addDaysStr(today, 5),
+      storage: 'Chiller',
+      unitCost: 1500,
+      updatedAt: today,
+    },
+  ];
+}
+
+export const SEED_RECIPES: Recipe[] = [
+  {
+    id: 'rec-nasgor',
+    name: 'Nasi Goreng Kampung',
+    category: 'Makanan Utama',
+    basePortions: 10,
+    prepMinutes: 12,
+    price: 32000,
+    imageUrl: IMG_NASGOR,
+    ingredients: [
+      { stockItemId: 'st-beras', name: 'Beras Pandan Wangi', amount: 2.0, unit: 'Kg' },
+      { stockItemId: 'st-telur', name: 'Telur Ayam Negeri', amount: 10, unit: 'Pcs' },
+      { stockItemId: 'st-bawang', name: 'Bawang Merah Kupas', amount: 0.3, unit: 'Kg' },
+      { stockItemId: 'st-kecap', name: 'Kecap Manis Premium', amount: 0.25, unit: 'Liter' },
+      { stockItemId: 'st-sambal', name: 'Cabai Rawit Merah', amount: 0.1, unit: 'Kg' },
+    ],
+    steps: [
+      { stepNumber: 1, instruction: 'Siapkan nasi dingin per porsi (200g) agar tidak menggumpal saat digoreng.', durationMinutes: 2 },
+      { stepNumber: 2, instruction: 'Panaskan wajan api besar, tumis bawang merah dan cabai sampai harum kecokelatan.', tip: 'Jangan sampai bawang gosong.', durationMinutes: 3 },
+      { stepNumber: 3, instruction: 'Masukkan nasi, aduk cepat 2 menit lalu tuang kecap manis di pinggir wajan agar karamelisasi.', durationMinutes: 4 },
+      { stepNumber: 4, instruction: 'Goreng telur mata sapi setengah matang, tata di piring bersama timun, tomat, dan kerupuk.', durationMinutes: 3 },
+    ],
+  },
+  {
+    id: 'rec-ayam-bakar',
+    name: 'Ayam Bakar Kecap',
+    category: 'Makanan Utama',
+    basePortions: 10,
+    prepMinutes: 20,
+    price: 42000,
+    imageUrl: IMG_AYAM_BAKAR,
+    ingredients: [
+      { stockItemId: 'st-ayam', name: 'Ayam Fillet Paha', amount: 2.5, unit: 'Kg' },
+      { stockItemId: 'st-bawang', name: 'Bawang Merah Kupas', amount: 0.4, unit: 'Kg' },
+      { stockItemId: 'st-kecap', name: 'Kecap Manis Premium', amount: 0.4, unit: 'Liter' },
+      { stockItemId: 'st-sambal', name: 'Cabai Rawit Merah', amount: 0.2, unit: 'Kg' },
+      { stockItemId: 'st-jeruk', name: 'Jeruk Nipis Segar', amount: 5, unit: 'Pcs' },
+    ],
+    steps: [
+      { stepNumber: 1, instruction: 'Cuci bersih ayam, beri perasan jeruk nipis dan garam tipis, diamkan 10 menit.', durationMinutes: 5 },
+      { stepNumber: 2, instruction: 'Ungkep ayam dengan bumbu halus dan kecap manis sampai bumbu meresap rata.', durationMinutes: 10 },
+      { stepNumber: 3, instruction: 'Bakar di atas panggangan api sedang sambil dioles sisa kecap bumbu 2 kali tiap sisi.', tip: 'Balik tiap 2 menit supaya tidak pahit.', durationMinutes: 4 },
+      { stepNumber: 4, instruction: 'Sajikan hangat dengan lalapan kol, timun, dan sambal terasi di mangkuk kecil.', durationMinutes: 1 },
+    ],
+  },
+  {
+    id: 'rec-soto-ayam',
+    name: 'Soto Ayam Lamongan',
+    category: 'Makanan Utama',
+    basePortions: 10,
+    prepMinutes: 15,
+    price: 35000,
+    imageUrl: IMG_SOTO_AYAM,
+    ingredients: [
+      { stockItemId: 'st-ayam', name: 'Ayam Fillet Paha', amount: 1.8, unit: 'Kg' },
+      { stockItemId: 'st-telur', name: 'Telur Ayam Negeri', amount: 5, unit: 'Pcs' },
+      { stockItemId: 'st-bawang', name: 'Bawang Merah Kupas', amount: 0.25, unit: 'Kg' },
+      { stockItemId: 'st-jeruk', name: 'Jeruk Nipis Segar', amount: 5, unit: 'Pcs' },
+    ],
+    steps: [
+      { stepNumber: 1, instruction: 'Didihkan kuah kaldu soto kuning di panci besar dengan api kecil agar tetap bening.', durationMinutes: 5 },
+      { stepNumber: 2, instruction: 'Susun soun, suwiran ayam, irisan telur rebus setengah, dan daun seledri di mangkuk hangat.', durationMinutes: 4 },
+      { stepNumber: 3, instruction: 'Siram kuah kaldu panas hingga penuh, taburi bawang goreng dan beri irisan jeruk nipis.', durationMinutes: 3 },
+    ],
+  },
+  {
+    id: 'rec-es-teh',
+    name: 'Es Teh Melati Lemon',
+    category: 'Minuman',
+    basePortions: 10,
+    prepMinutes: 5,
+    price: 12000,
+    imageUrl: IMG_ES_TEH,
+    ingredients: [
+      { stockItemId: 'st-teh', name: 'Daun Teh Melati', amount: 0.2, unit: 'Pack' },
+      { stockItemId: 'st-gula', name: 'Gula Pasir', amount: 0.35, unit: 'Kg' },
+      { stockItemId: 'st-jeruk', name: 'Jeruk Nipis Segar', amount: 3, unit: 'Pcs' },
+    ],
+    steps: [
+      { stepNumber: 1, instruction: 'Seduh daun teh melati dengan air panas 85°C selama 4 menit agar tidak sepat.', durationMinutes: 4 },
+      { stepNumber: 2, instruction: 'Campurkan larutan gula sesuai takaran, isi gelas dengan es batu, tambahkan irisan jeruk nipis.', durationMinutes: 1 },
+    ],
+  },
+  {
+    id: 'rec-tahu-crispy',
+    name: 'Tahu Cabe Garam',
+    category: 'Appetizer',
+    basePortions: 10,
+    prepMinutes: 10,
+    price: 22000,
+    ingredients: [
+      { stockItemId: 'st-bawang', name: 'Bawang Merah Kupas', amount: 0.2, unit: 'Kg' },
+      { stockItemId: 'st-sambal', name: 'Cabai Rawit Merah', amount: 0.15, unit: 'Kg' },
+    ],
+    steps: [
+      { stepNumber: 1, instruction: 'Goreng potongan tahu tepung hingga garing keemasan lalu tiriskan.', durationMinutes: 6 },
+      { stepNumber: 2, instruction: 'Tumis cepat bawang dan cabai rawit, masukkan tahu, beri garam & lada lalu sajikan.', durationMinutes: 4 },
+    ],
+  },
+  {
+    id: 'rec-pisang-karamel',
+    name: 'Pisang Goreng Karamel',
+    category: 'Dessert',
+    basePortions: 10,
+    prepMinutes: 8,
+    price: 24000,
+    ingredients: [
+      { stockItemId: 'st-gula', name: 'Gula Pasir', amount: 0.3, unit: 'Kg' },
+    ],
+    steps: [
+      { stepNumber: 1, instruction: 'Goreng pisang kepok sampai kecokelatan dan renyah.', durationMinutes: 5 },
+      { stepNumber: 2, instruction: 'Taburi gula karamel halus dan sajikan hangat di piring dessert.', durationMinutes: 3 },
+    ],
+  },
+];
+
+export function createSeedOrders(): KitchenOrder[] {
+  const now = Date.now();
+  return [
+    {
+      id: 'ord-101',
+      orderCode: '#041',
+      tableNumber: 'Meja 03',
+      customerName: 'Andi',
+      items: [
+        { recipeId: 'rec-ayam-bakar', name: 'Ayam Bakar Kecap', quantity: 2, unitPrice: 42000 },
+        { recipeId: 'rec-es-teh', name: 'Es Teh Melati Lemon', quantity: 2, unitPrice: 12000 },
+      ],
+      notes: 'Sambal dipisah, tidak terlalu pedas',
+      status: 'baru',
+      totalAmount: 108000,
+      createdAtMs: now - 18 * 60000, // Overdue > 15 menit!
+      stockDeducted: true,
+    },
+    {
+      id: 'ord-102',
+      orderCode: '#042',
+      tableNumber: 'Meja 07',
+      customerName: 'Siti',
+      items: [
+        { recipeId: 'rec-nasgor', name: 'Nasi Goreng Kampung', quantity: 3, unitPrice: 32000 },
+      ],
+      notes: '1 porsi tanpa MSG, telur matang semua',
+      status: 'dimasak',
+      totalAmount: 96000,
+      createdAtMs: now - 8 * 60000,
+      acceptedAtMs: now - 6 * 60000,
+      stockDeducted: true,
+    },
+    {
+      id: 'ord-103',
+      orderCode: '#043',
+      tableNumber: 'Bungkus',
+      customerName: 'Raka',
+      items: [
+        { recipeId: 'rec-soto-ayam', name: 'Soto Ayam Lamongan', quantity: 2, unitPrice: 35000 },
+        { recipeId: 'rec-tahu-crispy', name: 'Tahu Cabe Garam', quantity: 1, unitPrice: 22000 },
+      ],
+      notes: 'Kuah dipisah dalam plastik',
+      status: 'baru',
+      totalAmount: 92000,
+      createdAtMs: now - 3 * 60000,
+      stockDeducted: true,
+    },
+    {
+      id: 'ord-104',
+      orderCode: '#040',
+      tableNumber: 'Meja 01',
+      customerName: 'Dina',
+      items: [
+        { recipeId: 'rec-nasgor', name: 'Nasi Goreng Kampung', quantity: 1, unitPrice: 32000 },
+        { recipeId: 'rec-es-teh', name: 'Es Teh Melati Lemon', quantity: 1, unitPrice: 12000 },
+      ],
+      notes: '',
+      status: 'selesai',
+      totalAmount: 44000,
+      createdAtMs: now - 24 * 60000,
+      acceptedAtMs: now - 22 * 60000,
+      completedAtMs: now - 11 * 60000,
+      stockDeducted: true,
+    },
+    {
+      id: 'ord-105',
+      orderCode: '#039',
+      tableNumber: 'Meja 05',
+      customerName: 'Hendra',
+      items: [
+        { recipeId: 'rec-ayam-bakar', name: 'Ayam Bakar Kecap', quantity: 1, unitPrice: 42000 },
+        { recipeId: 'rec-pisang-karamel', name: 'Pisang Goreng Karamel', quantity: 1, unitPrice: 24000 },
+      ],
+      notes: 'Pedas sedang',
+      status: 'diantar',
+      totalAmount: 66000,
+      createdAtMs: now - 45 * 60000,
+      acceptedAtMs: now - 43 * 60000,
+      completedAtMs: now - 30 * 60000,
+      deliveredAtMs: now - 27 * 60000,
+      stockDeducted: true,
+    },
+  ];
+}
+
+export function createSeedPrepTasks(): PrepTask[] {
+  const today = getTodayStr();
+  return [
+    {
+      id: 'prep-1',
+      title: 'Potong bawang merah & putih 5kg untuk bumbu dasar',
+      assigneeName: 'Budi Santoso',
+      deadline: '08:30',
+      completed: true,
+      timerMinutes: 30,
+      updatedAt: today,
+    },
+    {
+      id: 'prep-2',
+      title: 'Marinasi ayam bakar kecap 10kg di chiller rak 2',
+      assigneeName: 'Budi Santoso',
+      deadline: '09:30',
+      completed: false,
+      timerMinutes: 45,
+      updatedAt: today,
+    },
+    {
+      id: 'prep-3',
+      title: 'Rebus kaldu soto ayam lamongan 1 panci besar',
+      assigneeName: 'Sari Dewi',
+      deadline: '10:00',
+      completed: false,
+      timerMinutes: 60,
+      updatedAt: today,
+    },
+    {
+      id: 'prep-4',
+      title: 'Cuci dan potong lalapan kol & timun 3 tray',
+      assigneeName: 'Agus Pratama',
+      deadline: '09:00',
+      completed: true,
+      timerMinutes: 20,
+      updatedAt: today,
+    },
+    {
+      id: 'prep-5',
+      title: 'Buat sambal terasi segar 2 toples besar',
+      assigneeName: 'Sari Dewi',
+      deadline: '10:30',
+      completed: false,
+      timerMinutes: 25,
+      updatedAt: today,
+    },
+  ];
+}
+
+export function createSeedAttendance(): AttendanceRecord[] {
+  const today = getTodayStr();
+  return [
+    {
+      id: 'att-1',
+      staffName: 'Chef Rina W.',
+      staffRole: 'head_chef',
+      date: today,
+      shiftName: 'Shift Pagi 07:00 - 15:00',
+      checkInTime: '06:48',
+      lateMinutes: 0,
+      distanceMeters: 22,
+      withinArea: true,
+      status: 'hadir',
+    },
+    {
+      id: 'att-2',
+      staffName: 'Budi Santoso',
+      staffRole: 'cook',
+      date: today,
+      shiftName: 'Shift Pagi 07:00 - 15:00',
+      checkInTime: '07:14',
+      lateMinutes: 14,
+      distanceMeters: 45,
+      withinArea: true,
+      status: 'telat',
+    },
+    {
+      id: 'att-3',
+      staffName: 'Sari Dewi',
+      staffRole: 'cook',
+      date: today,
+      shiftName: 'Shift Pagi 07:00 - 15:00',
+      checkInTime: '06:55',
+      lateMinutes: 0,
+      distanceMeters: 18,
+      withinArea: true,
+      status: 'hadir',
+    },
+    {
+      id: 'att-4',
+      staffName: 'Agus Pratama',
+      staffRole: 'helper',
+      date: addDaysStr(today, -1),
+      shiftName: 'Shift Pagi 07:00 - 15:00',
+      checkInTime: '06:58',
+      checkOutTime: '15:04',
+      lateMinutes: 0,
+      distanceMeters: 31,
+      withinArea: true,
+      status: 'hadir',
+    },
+    {
+      id: 'att-5',
+      staffName: 'Budi Santoso',
+      staffRole: 'cook',
+      date: addDaysStr(today, -1),
+      shiftName: 'Shift Pagi 07:00 - 15:00',
+      checkInTime: '06:52',
+      checkOutTime: '15:00',
+      lateMinutes: 0,
+      distanceMeters: 40,
+      withinArea: true,
+      status: 'hadir',
+    },
+    {
+      id: 'att-6',
+      staffName: 'Sari Dewi',
+      staffRole: 'cook',
+      date: addDaysStr(today, -2),
+      shiftName: 'Shift Pagi 07:00 - 15:00',
+      checkInTime: '06:50',
+      checkOutTime: '15:05',
+      lateMinutes: 0,
+      distanceMeters: 19,
+      withinArea: true,
+      status: 'hadir',
+    },
+  ];
+}
+
+export function createSeedWaste(): FoodWasteRecord[] {
+  const today = getTodayStr();
+  return [
+    {
+      id: 'wst-1',
+      ingredientName: 'Ayam Fillet Paha',
+      quantity: 0.6,
+      unit: 'Kg',
+      reason: 'Gosong',
+      estimatedLoss: 26400,
+      date: today,
+      staffName: 'Budi Santoso',
+    },
+    {
+      id: 'wst-2',
+      ingredientName: 'Cabai Rawit Merah',
+      quantity: 0.4,
+      unit: 'Kg',
+      reason: 'Basi',
+      estimatedLoss: 26000,
+      date: addDaysStr(today, -1),
+      staffName: 'Sari Dewi',
+    },
+    {
+      id: 'wst-3',
+      ingredientName: 'Beras Pandan Wangi',
+      quantity: 1.5,
+      unit: 'Kg',
+      reason: 'Kelebihan Masak',
+      estimatedLoss: 24000,
+      date: addDaysStr(today, -2),
+      staffName: 'Agus Pratama',
+    },
+  ];
+}
+
+export function createSeedExpenses(): ExpenseRecord[] {
+  const today = getTodayStr();
+  return [
+    {
+      id: 'exp-1',
+      title: 'Belanja Sayur & Cabai Pasar Pagi',
+      category: 'Bahan Baku',
+      amount: 185000,
+      date: today,
+      note: 'Cash dari kasir',
+    },
+    {
+      id: 'exp-2',
+      title: 'Isi Ulang Gas LPG 12kg',
+      category: 'Gas & Listrik',
+      amount: 215000,
+      date: today,
+      note: 'Tabung kompor utama',
+    },
+    {
+      id: 'exp-3',
+      title: 'Kemasan Box Bento 100 pcs',
+      category: 'Kemasan',
+      amount: 140000,
+      date: addDaysStr(today, -1),
+    },
+    {
+      id: 'exp-4',
+      title: 'Restock Ayam Fillet 10kg',
+      category: 'Bahan Baku',
+      amount: 440000,
+      date: addDaysStr(today, -2),
+    },
+  ];
+}
+
+export function createSeedHistory(): SalesHistoryPoint[] {
+  const today = getTodayStr();
+  const base = [
+    { offset: -6, label: 'Min', ordersCount: 48, revenue: 2140000, expense: 820000 },
+    { offset: -5, label: 'Sen', ordersCount: 34, revenue: 1520000, expense: 610000 },
+    { offset: -4, label: 'Sel', ordersCount: 39, revenue: 1760000, expense: 700000 },
+    { offset: -3, label: 'Rab', ordersCount: 41, revenue: 1840000, expense: 680000 },
+    { offset: -2, label: 'Kam', ordersCount: 45, revenue: 2010000, expense: 790000 },
+    { offset: -1, label: 'Jum', ordersCount: 56, revenue: 2490000, expense: 910000 },
+    { offset: 0, label: 'Hari ini', ordersCount: 5, revenue: 406000, expense: 400000 },
+  ];
+  return base.map((b) => ({
+    date: addDaysStr(today, b.offset),
+    label: b.label,
+    ordersCount: b.ordersCount,
+    revenue: b.revenue,
+    expense: b.expense,
+  }));
+}

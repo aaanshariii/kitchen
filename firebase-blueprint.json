@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna staff dapur dengan peran operasional.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["head_chef", "cook", "helper", "owner"] },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "role"]
+    },
+    "KitchenConfig": {
+      "title": "KitchenConfig",
+      "description": "Konfigurasi lokasi dapur untuk geofencing absen GPS dan kontak WhatsApp Head Chef.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "radiusMeters": { "type": "number" },
+        "headChefPhone": { "type": "string", "maxLength": 30 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "lat", "lng", "radiusMeters", "ownerId"]
+    },
+    "StockItem": {
+      "title": "StockItem",
+      "description": "Data stok bahan baku harian dapur beserta tanggal kedaluwarsa.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "quantity": { "type": "number" },
+        "minQuantity": { "type": "number" },
+        "unit": { "type": "string", "enum": ["Kg", "Gram", "Liter", "Ml", "Pcs", "Ikat", "Pack"] },
+        "expiryDate": { "type": "string", "maxLength": 20 },
+        "storage": { "type": "string", "enum": ["Freezer", "Chiller", "Dry Store"] },
+        "unitCost": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "quantity", "minQuantity", "unit", "expiryDate", "storage", "unitCost", "ownerId"]
+    },
+    "KitchenOrder": {
+      "title": "KitchenOrder",
+      "description": "Pesanan masuk dari kasir/waiter untuk tampilan Kitchen Display (KDS).",
+      "type": "object",
+      "properties": {
+        "orderCode": { "type": "string", "maxLength": 40 },
+        "tableNumber": { "type": "string", "maxLength": 40 },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["baru", "dimasak", "selesai", "diantar"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "totalAmount": { "type": "number" },
+        "createdAtMs": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderCode", "tableNumber", "status", "totalAmount", "createdAtMs", "ownerId"]
+    },
+    "PrepTask": {
+      "title": "PrepTask",
+      "description": "Daftar tugas persiapan harian (prep list) staff dapur.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "assigneeName": { "type": "string", "maxLength": 100 },
+        "deadline": { "type": "string", "maxLength": 10 },
+        "completed": { "type": "boolean" },
+        "timerMinutes": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "assigneeName", "deadline", "completed", "ownerId"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Catatan absensi masuk/pulang shift staff dapur dengan validasi jarak GPS.",
+      "type": "object",
+      "properties": {
+        "staffName": { "type": "string", "maxLength": 100 },
+        "staffRole": { "type": "string", "maxLength": 40 },
+        "date": { "type": "string", "maxLength": 20 },
+        "shiftName": { "type": "string", "maxLength": 60 },
+        "checkInTime": { "type": "string", "maxLength": 10 },
+        "lateMinutes": { "type": "number" },
+        "distanceMeters": { "type": "number" },
+        "withinArea": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["hadir", "telat", "luar_area"] },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffName", "date", "checkInTime", "lateMinutes", "distanceMeters", "withinArea", "status", "ownerId"]
+    },
+    "FoodWasteRecord": {
+      "title": "FoodWasteRecord",
+      "description": "Catatan bahan terbuang beserta alasan dan estimasi kerugian Rupiah.",
+      "type": "object",
+      "properties": {
+        "ingredientName": { "type": "string", "maxLength": 120 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 20 },
+        "reason": { "type": "string", "enum": ["Basi", "Gosong", "Kelebihan Masak", "Expired"] },
+        "estimatedLoss": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "staffName": { "type": "string", "maxLength": 100 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ingredientName", "quantity", "unit", "reason", "estimatedLoss", "date", "ownerId"]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Catatan pengeluaran harian dapur untuk laporan keuangan owner.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Bahan Baku", "Gas & Listrik", "Kemasan", "Lainnya"] },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "maxLength": 20 },
+        "note": { "type": "string", "maxLength": 300 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "amount", "date", "ownerId"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Profil pengguna terisolasi per akun Firebase Auth."
+    },
+    "/kitchen_config/{configId}": {
+      "schema": { "$ref": "KitchenConfig" },
+      "description": "Pengaturan koordinat dapur & geofence."
+    },
+    "/stock_items/{itemId}": {
+      "schema": { "$ref": "StockItem" },
+      "description": "Koleksi stok bahan baku harian."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "KitchenOrder" },
+      "description": "Antrean order masuk Kitchen Display real-time."
+    },
+    "/prep_tasks/{taskId}": {
+      "schema": { "$ref": "PrepTask" },
+      "description": "Tugas prep list harian."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "AttendanceRecord" },
+      "description": "Log absen shift harian."
+    },
+    "/food_wastes/{wasteId}": {
+      "schema": { "$ref": "FoodWasteRecord" },
+      "description": "Catatan food waste / buangan bahan."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "ExpenseRecord" },
+      "description": "Catatan pengeluaran harian dapur."
+    }
+  }
+}

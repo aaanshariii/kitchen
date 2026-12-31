@@ -1,0 +1,167 @@
+export type UserRole = 'head_chef' | 'cook' | 'helper' | 'owner';
+
+export interface StaffProfile {
+  uid: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  avatarUrl?: string;
+  authMode: 'google' | 'demo';
+}
+
+export type StockUnit = 'Kg' | 'Gram' | 'Liter' | 'Ml' | 'Pcs' | 'Ikat' | 'Pack';
+export type StorageLocation = 'Freezer' | 'Chiller' | 'Dry Store';
+export type StockHealthStatus = 'aman' | 'menipis' | 'habis' | 'mau_expired' | 'expired';
+
+export interface StockItem {
+  id: string;
+  name: string;
+  quantity: number;
+  minQuantity: number;
+  unit: StockUnit;
+  expiryDate: string; // YYYY-MM-DD
+  storage: StorageLocation;
+  unitCost: number; // Rupiah per unit
+  photoUrl?: string;
+  updatedAt: string;
+}
+
+export type RecipeCategory = 'Makanan Utama' | 'Appetizer' | 'Dessert' | 'Minuman';
+
+export interface RecipeIngredient {
+  stockItemId: string;
+  name: string;
+  amount: number; // per basePortions
+  unit: StockUnit;
+}
+
+export interface RecipeStep {
+  stepNumber: number;
+  instruction: string;
+  tip?: string;
+  durationMinutes?: number;
+}
+
+export interface Recipe {
+  id: string;
+  name: string;
+  category: RecipeCategory;
+  basePortions: number;
+  prepMinutes: number;
+  price: number;
+  imageUrl?: string;
+  ingredients: RecipeIngredient[];
+  steps: RecipeStep[];
+}
+
+export type OrderStatus = 'baru' | 'dimasak' | 'selesai' | 'diantar';
+
+export interface OrderItem {
+  recipeId: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface KitchenOrder {
+  id: string;
+  orderCode: string;
+  tableNumber: string;
+  customerName: string;
+  items: OrderItem[];
+  notes: string;
+  status: OrderStatus;
+  totalAmount: number;
+  createdAtMs: number;
+  acceptedAtMs?: number;
+  completedAtMs?: number;
+  deliveredAtMs?: number;
+  stockDeducted?: boolean;
+}
+
+export interface PrepTask {
+  id: string;
+  title: string;
+  assigneeName: string;
+  deadline: string; // HH:MM
+  completed: boolean;
+  timerMinutes: number;
+  photoNote?: string;
+  updatedAt: string;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  staffName: string;
+  staffRole: UserRole;
+  date: string; // YYYY-MM-DD
+  shiftName: string;
+  checkInTime: string; // HH:MM
+  checkOutTime?: string; // HH:MM
+  lateMinutes: number;
+  distanceMeters: number;
+  withinArea: boolean;
+  status: 'hadir' | 'telat' | 'luar_area';
+  photoDataUrl?: string;
+}
+
+export type WasteReason = 'Basi' | 'Gosong' | 'Kelebihan Masak' | 'Expired';
+
+export interface FoodWasteRecord {
+  id: string;
+  ingredientName: string;
+  quantity: number;
+  unit: StockUnit;
+  reason: WasteReason;
+  estimatedLoss: number;
+  date: string; // YYYY-MM-DD
+  staffName: string;
+  photoDataUrl?: string;
+}
+
+export type ExpenseCategory = 'Bahan Baku' | 'Gas & Listrik' | 'Kemasan' | 'Lainnya';
+
+export interface ExpenseRecord {
+  id: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  note?: string;
+}
+
+export interface KitchenConfig {
+  name: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  headChefPhone: string;
+  shiftStart: string; // HH:MM
+  shiftEnd: string; // HH:MM
+}
+
+export type ActiveTab =
+  | 'dashboard'
+  | 'kds'
+  | 'stock'
+  | 'prep'
+  | 'recipes'
+  | 'attendance'
+  | 'waste'
+  | 'reports'
+  | 'guide';
+
+export interface KitchenAlertToast {
+  id: string;
+  tone: 'info' | 'warning' | 'danger' | 'success';
+  title: string;
+  message: string;
+}
+
+export interface SalesHistoryPoint {
+  date: string; // YYYY-MM-DD
+  label: string;
+  ordersCount: number;
+  revenue: number;
+  expense: number;
+}

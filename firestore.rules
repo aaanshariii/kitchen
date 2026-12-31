@@ -1,0 +1,214 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'aaanshariii@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'name', 'role'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'role', 'avatarUrl', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.role in ['head_chef', 'cook', 'helper', 'owner']
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500));
+    }
+
+    function isValidKitchenConfig(data) {
+      return data.keys().hasAll(['name', 'lat', 'lng', 'radiusMeters', 'ownerId'])
+        && data.keys().hasOnly(['name', 'lat', 'lng', 'radiusMeters', 'headChefPhone', 'ownerId', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.radiusMeters is number && data.radiusMeters >= 20 && data.radiusMeters <= 5000
+        && (!('headChefPhone' in data) || (data.headChefPhone is string && data.headChefPhone.size() <= 30));
+    }
+
+    function isValidStockItem(data) {
+      return data.keys().hasAll(['name', 'quantity', 'minQuantity', 'unit', 'expiryDate', 'storage', 'unitCost', 'ownerId'])
+        && data.keys().hasOnly(['name', 'quantity', 'minQuantity', 'unit', 'expiryDate', 'storage', 'unitCost', 'ownerId', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.quantity is number && data.quantity >= 0
+        && data.minQuantity is number && data.minQuantity >= 0
+        && data.unit in ['Kg', 'Gram', 'Liter', 'Ml', 'Pcs', 'Ikat', 'Pack']
+        && data.expiryDate is string && data.expiryDate.size() <= 20
+        && data.storage in ['Freezer', 'Chiller', 'Dry Store']
+        && data.unitCost is number && data.unitCost >= 0;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['orderCode', 'tableNumber', 'status', 'totalAmount', 'createdAtMs', 'ownerId'])
+        && data.keys().hasOnly(['orderCode', 'tableNumber', 'customerName', 'status', 'notes', 'totalAmount', 'createdAtMs', 'ownerId', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.orderCode is string && data.orderCode.size() > 0 && data.orderCode.size() <= 40
+        && data.tableNumber is string && data.tableNumber.size() > 0 && data.tableNumber.size() <= 40
+        && data.status in ['baru', 'dimasak', 'selesai', 'diantar']
+        && data.totalAmount is number && data.totalAmount >= 0
+        && data.createdAtMs is number && data.createdAtMs > 0
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 100))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 300));
+    }
+
+    function isValidPrepTask(data) {
+      return data.keys().hasAll(['title', 'assigneeName', 'deadline', 'completed', 'ownerId'])
+        && data.keys().hasOnly(['title', 'assigneeName', 'deadline', 'completed', 'timerMinutes', 'ownerId', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.assigneeName is string && data.assigneeName.size() > 0 && data.assigneeName.size() <= 100
+        && data.deadline is string && data.deadline.size() <= 10
+        && data.completed is bool
+        && (!('timerMinutes' in data) || (data.timerMinutes is number && data.timerMinutes >= 0 && data.timerMinutes <= 1440));
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['staffName', 'date', 'checkInTime', 'lateMinutes', 'distanceMeters', 'withinArea', 'status', 'ownerId'])
+        && data.keys().hasOnly(['staffName', 'staffRole', 'date', 'shiftName', 'checkInTime', 'lateMinutes', 'distanceMeters', 'withinArea', 'status', 'ownerId', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.staffName is string && data.staffName.size() > 0 && data.staffName.size() <= 100
+        && data.date is string && data.date.size() <= 20
+        && data.checkInTime is string && data.checkInTime.size() <= 10
+        && data.lateMinutes is number && data.lateMinutes >= 0
+        && data.distanceMeters is number && data.distanceMeters >= 0
+        && data.withinArea is bool
+        && data.status in ['hadir', 'telat', 'luar_area']
+        && (!('staffRole' in data) || (data.staffRole is string && data.staffRole.size() <= 40))
+        && (!('shiftName' in data) || (data.shiftName is string && data.shiftName.size() <= 60));
+    }
+
+    function isValidFoodWaste(data) {
+      return data.keys().hasAll(['ingredientName', 'quantity', 'unit', 'reason', 'estimatedLoss', 'date', 'ownerId'])
+        && data.keys().hasOnly(['ingredientName', 'quantity', 'unit', 'reason', 'estimatedLoss', 'date', 'staffName', 'ownerId', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.ingredientName is string && data.ingredientName.size() > 0 && data.ingredientName.size() <= 120
+        && data.quantity is number && data.quantity > 0
+        && data.unit is string && data.unit.size() <= 20
+        && data.reason in ['Basi', 'Gosong', 'Kelebihan Masak', 'Expired']
+        && data.estimatedLoss is number && data.estimatedLoss >= 0
+        && data.date is string && data.date.size() <= 20
+        && (!('staffName' in data) || (data.staffName is string && data.staffName.size() <= 100));
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['title', 'category', 'amount', 'date', 'ownerId'])
+        && data.keys().hasOnly(['title', 'category', 'amount', 'date', 'note', 'ownerId', 'createdAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && data.category in ['Bahan Baku', 'Gas & Listrik', 'Kemasan', 'Lainnya']
+        && data.amount is number && data.amount >= 0
+        && data.date is string && data.date.size() <= 20
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300));
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidId(userId) && isVerified() && isOwner(userId) && isValidUserProfile(incoming());
+      allow update: if isValidId(userId) && isVerified() && (isOwner(userId) || isAdmin()) && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarUrl', 'updatedAt']);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+    }
+
+    match /kitchen_config/{configId} {
+      allow get: if isValidId(configId) && (isOwner(existing().ownerId) || isAdmin());
+      allow create: if isValidId(configId) && isVerified() && isValidKitchenConfig(incoming()) && incoming().ownerId == request.auth.uid;
+      allow update: if isValidId(configId) && isVerified() && isValidKitchenConfig(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'lat', 'lng', 'radiusMeters', 'headChefPhone', 'updatedAt']);
+      allow delete: if isValidId(configId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    match /stock_items/{itemId} {
+      allow get: if isValidId(itemId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(itemId) && isVerified() && isValidStockItem(incoming()) && incoming().ownerId == request.auth.uid;
+      allow update: if isValidId(itemId) && isVerified() && isValidStockItem(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'quantity', 'minQuantity', 'unit', 'expiryDate', 'storage', 'unitCost', 'updatedAt']);
+      allow delete: if isValidId(itemId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(orderId) && isVerified() && isValidOrder(incoming()) && incoming().ownerId == request.auth.uid;
+      allow update: if isValidId(orderId) && isVerified() && isValidOrder(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']);
+      allow delete: if isValidId(orderId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    match /prep_tasks/{taskId} {
+      allow get: if isValidId(taskId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(taskId) && isVerified() && isValidPrepTask(incoming()) && incoming().ownerId == request.auth.uid;
+      allow update: if isValidId(taskId) && isVerified() && isValidPrepTask(incoming())
+        && incoming().ownerId == existing().ownerId
+        && (isOwner(existing().ownerId) || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'assigneeName', 'deadline', 'completed', 'timerMinutes', 'updatedAt']);
+      allow delete: if isValidId(taskId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    match /attendance/{recordId} {
+      allow get: if isValidId(recordId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(recordId) && isVerified() && isValidAttendance(incoming()) && incoming().ownerId == request.auth.uid;
+      allow delete: if isValidId(recordId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    match /food_wastes/{wasteId} {
+      allow get: if isValidId(wasteId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(wasteId) && isVerified() && isValidFoodWaste(incoming()) && incoming().ownerId == request.auth.uid;
+      allow delete: if isValidId(wasteId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(expenseId) && isVerified() && isValidExpense(incoming()) && incoming().ownerId == request.auth.uid;
+      allow delete: if isValidId(expenseId) && (isOwner(existing().ownerId) || isAdmin());
+    }
+  }
+}

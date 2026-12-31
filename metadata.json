@@ -1,0 +1,6 @@
+{
+  "name": "Kitchen Helper — Web App Dapur Lengkap",
+  "description": "Aplikasi web operasional dapur lengkap untuk HP, tablet dapur (KDS), dan laptop kasir: absen GPS & kamera, prep list, stok otomatis, resep SOP, antrean order real-time dengan alarm suara, food waste, dan laporan owner.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
