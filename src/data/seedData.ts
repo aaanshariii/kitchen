@@ -10,11 +10,17 @@ import type {
   StockItem,
 } from '../types/kitchen';
 
-export const CHEF_AVATAR_URL = '/src/assets/images/chef_avatar_portrait_1798755461424.jpg';
-export const IMG_NASGOR = '/src/assets/images/dish_nasi_goreng_1798755460673.jpg';
-export const IMG_AYAM_BAKAR = '/src/assets/images/dish_ayam_bakar_1798755460860.jpg';
-export const IMG_SOTO_AYAM = '/src/assets/images/dish_soto_ayam_1798755460951.jpg';
-export const IMG_ES_TEH = '/src/assets/images/dish_es_teh_manis_1798755461076.jpg';
+import chefAvatarUrl from '../assets/images/chef_avatar_portrait_1798755461424.jpg';
+import imgNasgor from '../assets/images/dish_nasi_goreng_1798755460673.jpg';
+import imgAyamBakar from '../assets/images/dish_ayam_bakar_1798755460860.jpg';
+import imgSotoAyam from '../assets/images/dish_soto_ayam_1798755460951.jpg';
+import imgEsTeh from '../assets/images/dish_es_teh_manis_1798755461076.jpg';
+
+export const CHEF_AVATAR_URL = chefAvatarUrl;
+export const IMG_NASGOR = imgNasgor;
+export const IMG_AYAM_BAKAR = imgAyamBakar;
+export const IMG_SOTO_AYAM = imgSotoAyam;
+export const IMG_ES_TEH = imgEsTeh;
 
 export function getTodayStr(): string {
   const now = new Date();

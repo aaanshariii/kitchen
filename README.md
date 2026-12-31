@@ -23,18 +23,34 @@ Aplikasi web operasional dapur yang dirancang **sangat sederhana, tombol besar, 
 
 ---
 
+## Cara Menjalankan Langsung di GitHub Pages (Gratis & Otomatis)
+
+Project ini sudah dilengkapi workflow otomatis di `.github/workflows/deploy.yml`:
+
+1. Klik tombol **GitHub** di chat AI Studio untuk push kode ke repository GitHub Anda.
+2. Buka repository tersebut di GitHub → masuk ke tab **Settings → Pages**.
+3. Pada bagian **Build and deployment → Source**, pilih **GitHub Actions**.
+4. Workflow akan otomatis menjalankan cek TypeScript, unit test, build produksi, lalu menayangkan web di alamat `https://<username>.github.io/<nama-repo>/`.
+5. Setiap ada perubahan baru yang di-push ke branch `main`, web otomatis ikut diperbarui.
+
+> **Catatan Login Google di GitHub Pages:** Jika ingin memakai tombol *Masuk dengan Google*, tambahkan domain `<username>.github.io` di **Firebase Console → Authentication → Settings → Authorized domains**. Untuk login peran cepat (Head Chef / Cook / Helper / Owner) bisa langsung dipakai tanpa setting tambahan.
+
+---
+
 ## Cara Menjalankan di Lokal
 
-1. Pastikan **Node.js** sudah terpasang di laptop.
+1. Pastikan **Node.js** versi 20+ sudah terpasang.
 2. Jalankan perintah berikut di terminal folder proyek:
    ```bash
    npm install
    npm run dev
    ```
 3. Buka browser Chrome dan kunjungi `http://localhost:3000`.
-4. Untuk menjalankan uji otomatis logika dapur:
+4. Untuk menjalankan uji otomatis & cek build:
    ```bash
+   npm run lint
    npx --yes tsx --test src/utils/kitchenLogic.test.ts
+   npm run build
    ```
 
 ## Cara Deploy Gratis ke Vercel
@@ -42,7 +58,7 @@ Aplikasi web operasional dapur yang dirancang **sangat sederhana, tombol besar, 
 1. Simpan folder proyek ini ke akun **GitHub** Anda.
 2. Buka [vercel.com](https://vercel.com) lalu login menggunakan GitHub.
 3. Klik **Add New → Project**, pilih repository proyek ini, lalu klik **Deploy**.
-4. Setelah selesai, tautan web bisa langsung dibuka di HP, tablet dapur, dan laptop kasir.
+4. File `vercel.json` sudah disiapkan otomatis sehingga tautan web bisa langsung dibuka di HP, tablet dapur, dan laptop kasir.
 
 ---
 
