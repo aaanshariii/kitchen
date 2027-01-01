@@ -83,6 +83,7 @@ export interface KitchenOrder {
   acceptedAtMs?: number;
   completedAtMs?: number;
   deliveredAtMs?: number;
+  estimatedMinutes?: number;
   stockDeducted?: boolean;
 }
 
@@ -97,19 +98,39 @@ export interface PrepTask {
   updatedAt: string;
 }
 
-export interface AttendanceRecord {
+export type ReservationStatus = 'dipesan' | 'checkin' | 'selesai' | 'batal';
+
+export interface TableReservation {
   id: string;
-  staffName: string;
-  staffRole: UserRole;
+  guestName: string;
+  phone: string; // normalized 628...
   date: string; // YYYY-MM-DD
-  shiftName: string;
-  checkInTime: string; // HH:MM
-  checkOutTime?: string; // HH:MM
-  lateMinutes: number;
-  distanceMeters: number;
-  withinArea: boolean;
-  status: 'hadir' | 'telat' | 'luar_area';
-  photoDataUrl?: string;
+  time: string; // HH:MM
+  partySize: number;
+  tableLabel: string;
+  depositAmount: number;
+  status: ReservationStatus;
+  notes?: string;
+  createdAtMs: number;
+}
+
+export type PreOrderStatus = 'menunggu_dp' | 'confirmed' | 'disiapkan' | 'terkirim' | 'batal';
+
+export interface PreOrder {
+  id: string;
+  poCode: string;
+  customerName: string;
+  phone: string; // normalized 628...
+  eventTitle: string;
+  eventDate: string; // YYYY-MM-DD
+  eventTime: string; // HH:MM
+  items: OrderItem[];
+  subtotal: number;
+  depositPaid: number;
+  status: PreOrderStatus;
+  sentToKdsOrderId?: string;
+  notes?: string;
+  createdAtMs: number;
 }
 
 export type WasteReason = 'Basi' | 'Gosong' | 'Kelebihan Masak' | 'Expired';
@@ -141,7 +162,8 @@ export interface KitchenConfig {
   name: string;
   lat: number;
   lng: number;
-  radiusMeters: number;
+  dailyRevenueTarget: number;
+  radiusMeters?: number; // legacy optional for old backups
   headChefPhone: string;
   shiftStart: string; // HH:MM
   shiftEnd: string; // HH:MM
@@ -271,15 +293,47 @@ export interface RolePinRecord {
 
 export type RolePinMap = Record<UserRole, RolePinRecord>;
 
+export type TableStatus = 'kosong' | 'terisi' | 'menunggu_bayar' | 'siap_dibersihkan';
+
+export interface DiningTable {
+  id: string;
+  label: string;
+  capacity: number;
+  area?: string;
+  manualStatus?: 'kosong' | 'siap_dibersihkan';
+}
+
+export type PushChannelKey =
+  | 'newOrder'
+  | 'overdueOrder'
+  | 'lowStock'
+  | 'menuSoldOut'
+  | 'handoverDaily';
+
+export interface PushPreferences {
+  enabled: boolean;
+  channels: Record<PushChannelKey, boolean>;
+}
+
+export interface PushNotificationPayload {
+  channel: PushChannelKey;
+  title: string;
+  body: string;
+  tag: string;
+  url: string;
+  urgent?: boolean;
+}
+
 export type ActiveTab =
   | 'dashboard'
   | 'pos'
+  | 'tables'
+  | 'bookings'
   | 'kds'
   | 'stock'
   | 'prep'
   | 'recipes'
   | 'suppliers'
-  | 'attendance'
   | 'waste'
   | 'reports'
   | 'team'

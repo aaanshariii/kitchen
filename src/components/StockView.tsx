@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Calculator,
   Copy,
   MessageCircle,
   Minus,
@@ -39,6 +40,7 @@ interface StockViewProps {
   onBulkDeleteItems?: (ids: string[]) => void;
   onBulkAdjustQty?: (ids: string[], delta: number) => void;
   onAdjustQty: (id: string, delta: number) => void;
+  onOpenUnitShopping?: (initialTab?: 'converter' | 'shopping') => void;
   onOpenWaShare: (message: string, defaultPhone?: string, title?: string) => void;
 }
 
@@ -55,6 +57,7 @@ export const StockView: React.FC<StockViewProps> = ({
   onBulkDeleteItems,
   onBulkAdjustQty,
   onAdjustQty,
+  onOpenUnitShopping,
   onOpenWaShare,
 }) => {
   const storageOptions = useMemo(
@@ -193,6 +196,16 @@ export const StockView: React.FC<StockViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {onOpenUnitShopping && (
+            <button
+              type="button"
+              onClick={() => onOpenUnitShopping('shopping')}
+              className="min-h-[48px] px-4 rounded-2xl bg-white/90 dark:bg-[#221b38] border border-[#e3dbf5] dark:border-[#342a54] hover:border-[#7c3aed]/50 font-bold text-sm text-[#1f1735] dark:text-[#f5f2ff] inline-flex items-center gap-2 transition whitespace-nowrap"
+            >
+              <Calculator className="w-5 h-5 text-[#5b2eff] dark:text-[#c4b5fd]" />
+              <span>Konverter &amp; Belanja</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

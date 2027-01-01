@@ -2,25 +2,32 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Copy,
   Download,
+  Flame,
   MessageCircle,
   Pencil,
   Plus,
   Printer,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import type {
-  AttendanceRecord,
   ExpenseCategory,
   ExpenseRecord,
   FoodWasteRecord,
   KitchenOrder,
+  PreOrder,
+  Recipe,
   SalesHistoryPoint,
   StaffProfile,
   StockItem,
+  TableReservation,
 } from '../types/kitchen';
 import {
   calculateDailySummary,
+  calculateNetProfitLoss,
+  calculateTopSellingMenus,
   downloadCsvFile,
   formatRupiah,
   getStockStatus,
@@ -33,9 +40,11 @@ import { copyTextSafe } from '../utils/clipboard';
 interface ReportsViewProps {
   user: StaffProfile;
   orders: KitchenOrder[];
+  recipes: Recipe[];
   stockItems: StockItem[];
   wastes: FoodWasteRecord[];
-  attendance: AttendanceRecord[];
+  reservations: TableReservation[];
+  preOrders: PreOrder[];
   expenses: ExpenseRecord[];
   salesHistory: SalesHistoryPoint[];
   headChefPhone: string;
@@ -55,9 +64,11 @@ const DEFAULT_EXPENSE_CATEGORIES = ['Bahan Baku', 'Gas & Listrik', 'Kemasan', 'L
 export const ReportsView: React.FC<ReportsViewProps> = ({
   user,
   orders,
+  recipes,
   stockItems,
   wastes,
-  attendance,
+  reservations,
+  preOrders,
   expenses,
   salesHistory,
   headChefPhone,
@@ -80,6 +91,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   );
   const today = getTodayStr();
   const [recapPeriod, setRecapPeriod] = useState<'mingguan' | 'bulanan'>('mingguan');
+  const [pnlScope, setPnlScope] = useState<'today' | 'all'>('today');
   const [showExpenseEditor, setShowExpenseEditor] = useState(false);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [confirmDeleteExpenseId, setConfirmDeleteExpenseId] = useState<string | null>(null);
@@ -152,21 +164,56 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
   }, [wastes]);
 
-  const topStaff = useMemo(() => {
-    const map = new Map<string, { hadir: number; total: number }>();
-    for (const a of attendance) {
-      const prev = map.get(a.staffName) || { hadir: 0, total: 0 };
-      map.set(a.staffName, {
-        hadir: prev.hadir + (a.status === 'hadir' ? 1 : 0),
-        total: prev.total + 1,
-      });
-    }
-    return [...map.entries()].sort((a, b) => b[1].hadir - a[1].hadir).slice(0, 4);
-  }, [attendance]);
+  const upcomingBookings = useMemo(() => {
+    const resItems = reservations
+      .filter((r) => r.status === 'dipesan' || r.status === 'checkin')
+      .map((r) => ({
+        id: `res-${r.id}`,
+        sortKey: `${r.date} ${r.time}`,
+        title: `${r.guestName} · ${r.tableLabel}`,
+        meta: `${r.date === today ? 'Hari ini' : r.date} ${r.time} · ${r.partySize} org`,
+        badge: r.status === 'checkin' ? 'Check-in' : 'Reservasi',
+        tone: 'blue' as const,
+      }));
+    const poItems = preOrders
+      .filter((p) => p.status !== 'terkirim' && p.status !== 'batal')
+      .map((p) => ({
+        id: `po-${p.id}`,
+        sortKey: `${p.eventDate} ${p.eventTime}`,
+        title: `${p.poCode} · ${p.eventTitle}`,
+        meta: `${p.eventDate === today ? 'Hari ini' : p.eventDate} ${p.eventTime} · Sisa ${formatRupiah(
+          Math.max(0, p.subtotal - p.depositPaid)
+        )}`,
+        badge: 'PO Catering',
+        tone: 'purple' as const,
+      }));
+    return [...resItems, ...poItems]
+      .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
+      .slice(0, 5);
+  }, [reservations, preOrders, today]);
 
   const maxOrdersBar = Math.max(1, ...chartData.map((d) => d.ordersCount));
 
-  const reportBody = `• Total Order Hari Ini: ${daily.totalOrders}\n• Omzet Hari Ini: ${formatRupiah(daily.totalRevenue)}\n• Pengeluaran Hari Ini: ${formatRupiah(daily.totalExpense)}\n• Food Waste Hari Ini: ${formatRupiah(daily.totalWasteLoss)}\n• Stok Sekarat/Habis: ${lowStockCount} bahan\n\n*Rekap ${recapPeriod === 'mingguan' ? 'Mingguan' : 'Bulanan'}*\n• Total Order: ${displayOrders}\n• Total Omzet: ${formatRupiah(displayRevenue)}\n• Total Pengeluaran: ${formatRupiah(displayExpense)}`;
+  const pnlToday = useMemo(
+    () => calculateNetProfitLoss(orders, recipes, stockItems, expenses, wastes, today),
+    [orders, recipes, stockItems, expenses, wastes, today]
+  );
+  const pnlAll = useMemo(
+    () => calculateNetProfitLoss(orders, recipes, stockItems, expenses, wastes),
+    [orders, recipes, stockItems, expenses, wastes]
+  );
+  const activePnl = pnlScope === 'today' ? pnlToday : pnlAll;
+
+  const topMenus = useMemo(
+    () => calculateTopSellingMenus(orders, recipes, stockItems, 6),
+    [orders, recipes, stockItems]
+  );
+  const maxTopMenuQty = Math.max(1, ...topMenus.map((m) => m.qtySold));
+  const bestMenuLabel = topMenus[0]
+    ? `${topMenus[0].name} (${topMenus[0].qtySold} porsi)`
+    : 'Belum ada penjualan';
+
+  const reportBody = `• Total Order Hari Ini: ${daily.totalOrders}\n• Omzet Hari Ini: ${formatRupiah(daily.totalRevenue)}\n• HPP Menu Terjual: ${formatRupiah(pnlToday.hppSold)} (Food Cost ${pnlToday.foodCostPct}%)\n• Pengeluaran Hari Ini: ${formatRupiah(daily.totalExpense)}\n• Food Waste Hari Ini: ${formatRupiah(daily.totalWasteLoss)}\n• Laba Bersih Hari Ini: ${formatRupiah(pnlToday.netProfit)} (Margin ${pnlToday.netMarginPct}%)\n• Menu Terlaris #1: ${bestMenuLabel}\n• Stok Sekarat/Habis: ${lowStockCount} bahan\n\n*Rekap ${recapPeriod === 'mingguan' ? 'Mingguan' : 'Bulanan'}*\n• Total Order: ${displayOrders}\n• Total Omzet: ${formatRupiah(displayRevenue)}\n• Total Pengeluaran: ${formatRupiah(displayExpense)}`;
 
   const reportShareText = waTemplateReport?.trim()
     ? renderWaTemplate(waTemplateReport, {
@@ -355,6 +402,173 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </div>
       </section>
 
+      {/* Net Profit & Loss (P&L) + Top Selling Menus */}
+      <section className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        <div className="xl:col-span-6 y2k-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-xl font-bold text-[#1f1735] dark:text-[#f5f2ff] flex items-center gap-2">
+                {activePnl.netProfit >= 0 ? (
+                  <TrendingUp className="w-5 h-5 text-[#059669] dark:text-[#6ee7b7]" />
+                ) : (
+                  <TrendingDown className="w-5 h-5 text-[#be123c] dark:text-[#fda4af]" />
+                )}
+                Laba Rugi Bersih (P&L)
+              </h2>
+              <p className="text-xs sm:text-sm text-[#6b5f87] dark:text-[#9f93be]">
+                Omzet − HPP terjual − pengeluaran − food waste
+              </p>
+            </div>
+            <div className="flex gap-1 bg-[#f2ecff] dark:bg-[#221b38] p-1 rounded-2xl border border-[#e3dbf5] dark:border-[#342a54]">
+              <button
+                type="button"
+                onClick={() => setPnlScope('today')}
+                className={`min-h-[36px] px-3 rounded-xl text-xs font-bold transition ${
+                  pnlScope === 'today'
+                    ? 'bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] text-white shadow-sm'
+                    : 'text-[#5e527a] dark:text-[#b9afd4]'
+                }`}
+              >
+                Hari Ini
+              </button>
+              <button
+                type="button"
+                onClick={() => setPnlScope('all')}
+                className={`min-h-[36px] px-3 rounded-xl text-xs font-bold transition ${
+                  pnlScope === 'all'
+                    ? 'bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] text-white shadow-sm'
+                    : 'text-[#5e527a] dark:text-[#b9afd4]'
+                }`}
+              >
+                Semua Transaksi
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-[#f2ecff] dark:divide-[#261f40] text-sm sm:text-base">
+            <div className="py-2.5 flex items-center justify-between gap-2">
+              <span className="font-semibold text-[#1f1735] dark:text-[#f5f2ff]">
+                Omzet Penjualan ({activePnl.ordersCount} order)
+              </span>
+              <span className="font-mono font-bold text-[#059669] dark:text-[#6ee7b7] tabular-nums">
+                {formatRupiah(activePnl.revenue)}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-2">
+              <span className="text-[#5e527a] dark:text-[#b9afd4]">
+                − HPP Menu Terjual{' '}
+                <span className="text-xs font-mono opacity-85">
+                  (Food Cost {activePnl.foodCostPct}%)
+                </span>
+              </span>
+              <span className="font-mono font-semibold text-[#c2410c] dark:text-[#fdba74] tabular-nums">
+                -{formatRupiah(activePnl.hppSold)}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-2 bg-[#f7f4ff]/70 dark:bg-[#221b38]/60 -mx-2 px-2 rounded-xl">
+              <span className="font-bold text-[#1f1735] dark:text-[#f5f2ff]">= Laba Kotor</span>
+              <span className="font-mono font-bold text-[#5b2eff] dark:text-[#c4b5fd] tabular-nums">
+                {formatRupiah(activePnl.grossProfit)}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-2">
+              <span className="text-[#5e527a] dark:text-[#b9afd4]">− Pengeluaran Operasional</span>
+              <span className="font-mono font-semibold text-[#c2410c] dark:text-[#fdba74] tabular-nums">
+                -{formatRupiah(activePnl.expenses)}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-2">
+              <span className="text-[#5e527a] dark:text-[#b9afd4]">− Kerugian Food Waste</span>
+              <span className="font-mono font-semibold text-[#be123c] dark:text-[#fda4af] tabular-nums">
+                -{formatRupiah(activePnl.wasteLoss)}
+              </span>
+            </div>
+          </div>
+
+          <div
+            className={`rounded-2xl p-4 border flex flex-wrap items-center justify-between gap-3 ${
+              activePnl.netProfit >= 0
+                ? 'bg-gradient-to-br from-[#ddf8ee] to-[#c4f0df] dark:from-[#0e352b] dark:to-[#134639] border-[#a9e8cf] dark:border-[#1f6b56] text-[#064e3b] dark:text-[#c7f9e7]'
+                : 'bg-gradient-to-br from-[#ffe2ea] to-[#ffc8d8] dark:from-[#401528] dark:to-[#521b33] border-[#f9b6cb] dark:border-[#732f4f] text-[#881337] dark:text-[#ffd6e2]'
+            }`}
+          >
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wide opacity-85">
+                Laba Bersih ({pnlScope === 'today' ? 'Hari Ini' : 'Keseluruhan'})
+              </p>
+              <p className="font-mono text-3xl font-extrabold tabular-nums mt-0.5">
+                {formatRupiah(activePnl.netProfit)}
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs font-bold opacity-85">Net Margin</p>
+              <p className="font-mono text-2xl font-extrabold tabular-nums">
+                {activePnl.netMarginPct}%
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="xl:col-span-6 y2k-card p-6 space-y-5">
+          <div>
+            <h2 className="font-display text-xl font-bold text-[#1f1735] dark:text-[#f5f2ff] flex items-center gap-2">
+              <Flame className="w-5 h-5 text-[#e11d48] dark:text-[#fb7185]" />
+              Grafik Menu Terlaris
+            </h2>
+            <p className="text-xs sm:text-sm text-[#6b5f87] dark:text-[#9f93be]">
+              Urutan menu paling laku lengkap dengan omzet & estimasi laba kotor
+            </p>
+          </div>
+
+          {topMenus.length === 0 ? (
+            <div className="py-12 text-center text-sm text-[#6b5f87] dark:text-[#9f93be]">
+              Belum ada data penjualan menu yang masuk.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {topMenus.map((menu, idx) => {
+                const widthPct = Math.max(8, Math.round((menu.qtySold / maxTopMenuQty) * 100));
+                const barColors = [
+                  'from-[#5b2eff] to-[#a78bfa]',
+                  'from-[#e11d48] to-[#fb7185]',
+                  'from-[#059669] to-[#34d399]',
+                  'from-[#2563eb] to-[#60a5fa]',
+                  'from-[#d97706] to-[#fbbf24]',
+                  'from-[#7c3aed] to-[#c084fc]',
+                ];
+                return (
+                  <div key={menu.recipeId || menu.name} className="space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2 text-sm">
+                      <span className="font-bold text-[#1f1735] dark:text-[#f5f2ff] truncate">
+                        <span className="font-mono text-[#5b2eff] dark:text-[#c4b5fd] mr-1.5">
+                          #{idx + 1}
+                        </span>
+                        {menu.name}
+                      </span>
+                      <span className="font-mono font-extrabold text-[#1f1735] dark:text-[#f5f2ff] shrink-0 tabular-nums">
+                        {menu.qtySold} porsi
+                      </span>
+                    </div>
+                    <div className="h-3.5 w-full rounded-full bg-[#f2ecff] dark:bg-[#221b38] overflow-hidden border border-[#e3dbf5] dark:border-[#342a54]">
+                      <div
+                        className={`h-full rounded-full bg-gradient-to-r ${barColors[idx % barColors.length]} transition-all duration-500`}
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6b5f87] dark:text-[#9f93be] tabular-nums">
+                      <span>Omzet: {formatRupiah(menu.revenue)}</span>
+                      <span className="font-semibold text-[#059669] dark:text-[#6ee7b7]">
+                        Laba kotor: {formatRupiah(menu.grossProfit)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* Weekly / Monthly Recap & Order Bar Chart */}
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-6">
         <div className="xl:col-span-7 y2k-card p-6 space-y-5">
@@ -515,21 +729,40 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
           <div className="y2k-card p-6">
             <h3 className="font-display text-lg font-bold text-[#1f1735] dark:text-[#f5f2ff]">
-              MVP Kru Paling On-Time
+              Reservasi &amp; PO Mendatang
             </h3>
-            <ul className="mt-3 divide-y divide-[#f2ecff] dark:divide-[#261f40]">
-              {topStaff.map(([name, stat]) => (
-                <li
-                  key={name}
-                  className="py-2.5 flex items-center justify-between text-sm sm:text-base"
-                >
-                  <span className="font-semibold text-[#1f1735] dark:text-[#f5f2ff]">{name}</span>
-                  <span className="font-mono font-bold text-[#059669] dark:text-[#6ee7b7] tabular-nums">
-                    {stat.hadir}/{stat.total} hadir
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {upcomingBookings.length === 0 ? (
+              <p className="mt-3 text-sm text-[#6b5f87] dark:text-[#9f93be]">
+                Belum ada jadwal reservasi atau pre-order aktif.
+              </p>
+            ) : (
+              <ul className="mt-3 divide-y divide-[#f2ecff] dark:divide-[#261f40]">
+                {upcomingBookings.map((item) => (
+                  <li
+                    key={item.id}
+                    className="py-2.5 flex items-start justify-between gap-3 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#1f1735] dark:text-[#f5f2ff] truncate">
+                        {item.title}
+                      </p>
+                      <p className="text-xs text-[#6b5f87] dark:text-[#9f93be] tabular-nums">
+                        {item.meta}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-xs font-bold whitespace-nowrap shrink-0 ${
+                        item.tone === 'purple'
+                          ? 'text-[#5b2eff] dark:text-[#c4b5fd]'
+                          : 'text-[#1d5ca8] dark:text-[#91c9ff]'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       </section>

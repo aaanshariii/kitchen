@@ -55,7 +55,7 @@ const ROLE_CARDS: {
     role: 'helper',
     label: 'Helper / Steward',
     name: 'Agus Pratama',
-    desc: 'Sat-set absen, ceklis prep & catat waste',
+    desc: 'Sat-set reservasi, ceklis prep & catat waste',
     icon: <ClipboardList className="w-6 h-6" />,
     color:
       'bg-gradient-to-br from-[#def0ff] to-[#cce5ff] text-[#0f3766] border-[#b6d8fb] hover:from-[#d1e9ff] hover:to-[#bddcff] dark:from-[#162b47] dark:to-[#1b3557] dark:text-[#c7e3ff] dark:border-[#294c78]',

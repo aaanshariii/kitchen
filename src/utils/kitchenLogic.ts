@@ -1,17 +1,24 @@
 import type {
   ActiveTab,
   BrandingConfig,
+  DiningTable,
   ExpenseRecord,
   FoodWasteRecord,
   KitchenOrder,
   NavPreferences,
   OrderItem,
+  PreOrder,
   PrepTask,
+  PushChannelKey,
+  PushNotificationPayload,
   Recipe,
   StaffMember,
   StockHealthStatus,
   StockItem,
+  StockUnit,
   Supplier,
+  TableReservation,
+  TableStatus,
 } from '../types/kitchen';
 
 export function formatRupiah(value: number): string {
@@ -107,12 +114,120 @@ export interface RecipeHppSummary {
   recommendedPriceAt: (targetFoodCostPct: number) => number;
 }
 
+export function convertStockUnit(
+  amount: number,
+  fromUnit: StockUnit,
+  toUnit: StockUnit
+): number | null {
+  if (!Number.isFinite(amount)) return null;
+  if (fromUnit === toUnit) return amount;
+  if (fromUnit === 'Kg' && toUnit === 'Gram') return amount * 1000;
+  if (fromUnit === 'Gram' && toUnit === 'Kg') return amount / 1000;
+  if (fromUnit === 'Liter' && toUnit === 'Ml') return amount * 1000;
+  if (fromUnit === 'Ml' && toUnit === 'Liter') return amount / 1000;
+  return null;
+}
+
+export interface RecipeServability {
+  hasLinkedIngredients: boolean;
+  maxPortions: number | null;
+  limitingIngredientName?: string;
+  limitingStockRemaining?: number;
+  limitingUnit?: StockUnit;
+  missingIngredients: string[];
+  lowIngredients: string[];
+  status: 'aman' | 'menipis' | 'habis' | 'unlinked';
+}
+
+export function calculateMaxServablePortions(
+  recipe: Recipe,
+  stockItems: StockItem[],
+  lowThreshold = 5
+): RecipeServability {
+  const validIngredients = recipe.ingredients.filter(
+    (ing) => ing.stockItemId && ing.amount > 0
+  );
+  if (validIngredients.length === 0) {
+    return {
+      hasLinkedIngredients: false,
+      maxPortions: null,
+      missingIngredients: [],
+      lowIngredients: [],
+      status: 'unlinked',
+    };
+  }
+
+  const safeBase = recipe.basePortions > 0 ? recipe.basePortions : 1;
+  let minPortions = Number.POSITIVE_INFINITY;
+  let limitingIngredientName: string | undefined;
+  let limitingStockRemaining: number | undefined;
+  let limitingUnit: StockUnit | undefined;
+  const missingIngredients: string[] = [];
+  const lowIngredients: string[] = [];
+  let linkedCount = 0;
+
+  for (const ing of validIngredients) {
+    const matched = stockItems.find((s) => s.id === ing.stockItemId);
+    if (!matched) continue;
+    const perPortionInIngUnit = ing.amount / safeBase;
+    const perPortionInStockUnit = convertStockUnit(
+      perPortionInIngUnit,
+      ing.unit,
+      matched.unit
+    );
+    if (perPortionInStockUnit === null || perPortionInStockUnit <= 0) continue;
+    linkedCount += 1;
+
+    const servable = Math.floor((Math.max(0, matched.quantity) + 1e-9) / perPortionInStockUnit);
+    if (servable <= 0) {
+      missingIngredients.push(matched.name);
+    } else if (servable <= lowThreshold) {
+      lowIngredients.push(matched.name);
+    }
+
+    if (servable < minPortions) {
+      minPortions = servable;
+      limitingIngredientName = matched.name;
+      limitingStockRemaining = Math.round(matched.quantity * 100) / 100;
+      limitingUnit = matched.unit;
+    }
+  }
+
+  if (linkedCount === 0 || !Number.isFinite(minPortions)) {
+    return {
+      hasLinkedIngredients: false,
+      maxPortions: null,
+      missingIngredients: [],
+      lowIngredients: [],
+      status: 'unlinked',
+    };
+  }
+
+  const maxPortions = Math.max(0, minPortions);
+  const status: RecipeServability['status'] =
+    maxPortions <= 0 ? 'habis' : maxPortions <= lowThreshold ? 'menipis' : 'aman';
+
+  return {
+    hasLinkedIngredients: true,
+    maxPortions,
+    limitingIngredientName,
+    limitingStockRemaining,
+    limitingUnit,
+    missingIngredients,
+    lowIngredients,
+    status,
+  };
+}
+
 export function calculateRecipeHpp(recipe: Recipe, stockItems: StockItem[]): RecipeHppSummary {
   const safeBase = recipe.basePortions > 0 ? recipe.basePortions : 1;
   const items: RecipeHppBreakdownItem[] = recipe.ingredients.map((ing) => {
     const matched = stockItems.find((s) => s.id === ing.stockItemId);
     const unitCost = matched ? matched.unitCost : 0;
-    const lineCost = Math.round(ing.amount * unitCost);
+    const qtyInStockUnit = matched
+      ? convertStockUnit(ing.amount, ing.unit, matched.unit) ?? ing.amount
+      : ing.amount;
+    const lineCost = Math.round(qtyInStockUnit * unitCost);
     return {
       stockItemId: ing.stockItemId,
       name: matched?.name || ing.name,
@@ -170,9 +285,13 @@ export function deductStockForOrder(
     if (!recipe) continue;
     const perPortionFactor = orderItem.quantity / (recipe.basePortions || 1);
     for (const ing of recipe.ingredients) {
-      const deductQty = ing.amount * perPortionFactor;
+      const matched = stockItems.find((s) => s.id === ing.stockItemId);
+      const rawDeduct = ing.amount * perPortionFactor;
+      const converted = matched
+        ? convertStockUnit(rawDeduct, ing.unit, matched.unit) ?? rawDeduct
+        : rawDeduct;
       const prev = deductionMap.get(ing.stockItemId) || 0;
-      deductionMap.set(ing.stockItemId, prev + deductQty);
+      deductionMap.set(ing.stockItemId, prev + converted);
     }
   }
 
@@ -194,47 +313,6 @@ export function deductStockForOrder(
   });
 
   return { updatedStock, lowStockAlerts, deductedSummary: summary };
-}
-
-export function calculateDistanceMeters(
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number
-): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const R = 6371000;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c);
-}
-
-export function isWithinGeofence(
-  userLat: number,
-  userLng: number,
-  kitchenLat: number,
-  kitchenLng: number,
-  radiusMeters: number
-): { within: boolean; distanceMeters: number } {
-  const distanceMeters = calculateDistanceMeters(userLat, userLng, kitchenLat, kitchenLng);
-  return {
-    within: distanceMeters <= radiusMeters,
-    distanceMeters,
-  };
-}
-
-export function calculateShiftLateness(checkInHHMM: string, shiftStartHHMM: string): number {
-  const parseMinutes = (hhmm: string) => {
-    const [h, m] = hhmm.split(':').map((n) => parseInt(n, 10));
-    if (Number.isNaN(h) || Number.isNaN(m)) return 0;
-    return h * 60 + m;
-  };
-  const diff = parseMinutes(checkInHHMM) - parseMinutes(shiftStartHHMM);
-  return diff > 0 ? diff : 0;
 }
 
 export function getActiveShiftLabel(hour: number): { name: string; range: string } {
@@ -462,7 +540,7 @@ export function sanitizeNavPrefs(
 export interface GlobalSearchResult {
   id: string;
   tab: ActiveTab;
-  group: 'Navigasi' | 'Menu' | 'Stok' | 'Order' | 'Prep' | 'Tim' | 'Supplier';
+  group: 'Navigasi' | 'Menu' | 'Stok' | 'Order' | 'Reservasi' | 'Pre-Order' | 'Prep' | 'Tim' | 'Supplier';
   title: string;
   subtitle: string;
 }
@@ -476,6 +554,8 @@ export function searchGlobalEntities(
     prepTasks: PrepTask[];
     staffMembers: StaffMember[];
     suppliers: Supplier[];
+    reservations?: TableReservation[];
+    preOrders?: PreOrder[];
     navItems: { id: ActiveTab; label: string }[];
   },
   limit = 24
@@ -540,6 +620,38 @@ export function searchGlobalEntities(
       });
     }
   }
+  for (const res of sources.reservations || []) {
+    if (
+      res.guestName.toLowerCase().includes(q) ||
+      res.tableLabel.toLowerCase().includes(q) ||
+      res.date.includes(q) ||
+      res.phone.includes(q)
+    ) {
+      push({
+        id: `res-${res.id}`,
+        tab: 'bookings',
+        group: 'Reservasi',
+        title: `${res.guestName} · ${res.tableLabel}`,
+        subtitle: `${res.date} ${res.time} · ${res.partySize} orang`,
+      });
+    }
+  }
+  for (const po of sources.preOrders || []) {
+    if (
+      po.poCode.toLowerCase().includes(q) ||
+      po.customerName.toLowerCase().includes(q) ||
+      po.eventTitle.toLowerCase().includes(q) ||
+      po.eventDate.includes(q)
+    ) {
+      push({
+        id: `po-${po.id}`,
+        tab: 'bookings',
+        group: 'Pre-Order',
+        title: `${po.poCode} · ${po.eventTitle}`,
+        subtitle: `${po.customerName} · ${po.eventDate} ${po.eventTime}`,
+      });
+    }
+  }
   for (const p of sources.prepTasks) {
     if (p.title.toLowerCase().includes(q) || p.assigneeName.toLowerCase().includes(q)) {
       push({
@@ -591,6 +703,9 @@ export interface BackupSummary {
   staffMembers: number;
   expenses: number;
   wastes: number;
+  diningTables: number;
+  reservations: number;
+  preOrders: number;
   exportedAt?: string;
   appName?: string;
 }
@@ -634,7 +749,9 @@ export function validateBackupPayload(rawText: string): BackupValidationResult {
 
   const optionalArrays = [
     'recipes',
-    'attendance',
+    'attendance', // kept tolerant for restoring legacy backups
+    'reservations',
+    'preOrders',
     'wastes',
     'expenses',
     'salesHistory',
@@ -645,6 +762,7 @@ export function validateBackupPayload(rawText: string): BackupValidationResult {
     'activityLogs',
     'suppliers',
     'purchaseLogs',
+    'diningTables',
   ] as const;
 
   for (const key of optionalArrays) {
@@ -675,9 +793,597 @@ export function validateBackupPayload(rawText: string): BackupValidationResult {
       staffMembers: count('staffMembers'),
       expenses: count('expenses'),
       wastes: count('wastes'),
+      diningTables: count('diningTables'),
+      reservations: count('reservations'),
+      preOrders: count('preOrders'),
       exportedAt: typeof root.exportedAt === 'string' ? root.exportedAt : undefined,
       appName: typeof brandingObj?.appName === 'string' ? brandingObj.appName : undefined,
     },
   };
 }
+
+export function getOrderEstimatedMinutes(order: KitchenOrder, recipes: Recipe[]): number {
+  if (typeof order.estimatedMinutes === 'number' && order.estimatedMinutes > 0) {
+    return Math.round(order.estimatedMinutes);
+  }
+  let maxPrep = 0;
+  for (const item of order.items) {
+    const rec = recipes.find((r) => r.id === item.recipeId);
+    if (rec && rec.prepMinutes > maxPrep) {
+      maxPrep = rec.prepMinutes;
+    }
+  }
+  return maxPrep > 0 ? maxPrep : 15;
+}
+
+export interface OrderCountdownResult {
+  estimatedMinutes: number;
+  totalSeconds: number;
+  elapsedSeconds: number;
+  remainingSeconds: number;
+  progressPct: number;
+  formatted: string;
+  state: 'aman' | 'waspada' | 'overdue' | 'selesai';
+}
+
+export function formatCountdownMMSS(totalSeconds: number): string {
+  const abs = Math.abs(Math.floor(totalSeconds));
+  const mins = Math.floor(abs / 60);
+  const secs = abs % 60;
+  const sign = totalSeconds < 0 ? '-' : '';
+  return `${sign}${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function getOrderCountdown(
+  order: KitchenOrder,
+  recipes: Recipe[],
+  nowMs: number,
+  overdueThresholdMinutes = 15
+): OrderCountdownResult {
+  const estimatedMinutes = getOrderEstimatedMinutes(order, recipes);
+  const totalSeconds = Math.max(60, estimatedMinutes * 60);
+  const startMs = order.acceptedAtMs || order.createdAtMs;
+
+  if (order.status === 'selesai' || order.status === 'diantar') {
+    const endMs = order.completedAtMs || nowMs;
+    const elapsedSeconds = Math.max(0, Math.floor((endMs - startMs) / 1000));
+    const remainingSeconds = totalSeconds - elapsedSeconds;
+    return {
+      estimatedMinutes,
+      totalSeconds,
+      elapsedSeconds,
+      remainingSeconds,
+      progressPct: 100,
+      formatted: formatCountdownMMSS(elapsedSeconds),
+      state: 'selesai',
+    };
+  }
+
+  const elapsedSeconds = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  const remainingSeconds = totalSeconds - elapsedSeconds;
+  const progressPct = Math.min(100, Math.max(0, Math.round((elapsedSeconds / totalSeconds) * 100)));
+  const overdueByWallClock = isOrderOverdue(order, nowMs, overdueThresholdMinutes);
+
+  let state: OrderCountdownResult['state'] = 'aman';
+  if (remainingSeconds <= 0 || overdueByWallClock) {
+    state = 'overdue';
+  } else if (remainingSeconds <= 180) {
+    state = 'waspada';
+  }
+
+  return {
+    estimatedMinutes,
+    totalSeconds,
+    elapsedSeconds,
+    remainingSeconds,
+    progressPct,
+    formatted: formatCountdownMMSS(remainingSeconds),
+    state,
+  };
+}
+
+export interface TopSellingMenuPoint {
+  recipeId: string;
+  name: string;
+  category: string;
+  qtySold: number;
+  revenue: number;
+  hppTotal: number;
+  grossProfit: number;
+}
+
+export function calculateTopSellingMenus(
+  orders: KitchenOrder[],
+  recipes: Recipe[],
+  stockItems: StockItem[],
+  limit = 6
+): TopSellingMenuPoint[] {
+  const map = new Map<string, TopSellingMenuPoint>();
+
+  for (const order of orders) {
+    for (const item of order.items) {
+      const rec = recipes.find((r) => r.id === item.recipeId);
+      const hppUnit = rec ? calculateRecipeHpp(rec, stockItems).hppPerPortion : 0;
+      const key = item.recipeId || item.name;
+      const prev = map.get(key) || {
+        recipeId: item.recipeId,
+        name: rec?.name || item.name,
+        category: rec?.category || 'Menu',
+        qtySold: 0,
+        revenue: 0,
+        hppTotal: 0,
+        grossProfit: 0,
+      };
+      const lineRev = item.unitPrice * item.quantity;
+      const lineHpp = hppUnit * item.quantity;
+      prev.qtySold += item.quantity;
+      prev.revenue += lineRev;
+      prev.hppTotal += lineHpp;
+      prev.grossProfit = prev.revenue - prev.hppTotal;
+      map.set(key, prev);
+    }
+  }
+
+  return [...map.values()]
+    .sort((a, b) => (b.qtySold !== a.qtySold ? b.qtySold - a.qtySold : b.revenue - a.revenue))
+    .slice(0, limit);
+}
+
+export interface NetProfitLossSummary {
+  ordersCount: number;
+  revenue: number;
+  hppSold: number;
+  grossProfit: number;
+  expenses: number;
+  wasteLoss: number;
+  netProfit: number;
+  netMarginPct: number;
+  foodCostPct: number;
+}
+
+export function calculateNetProfitLoss(
+  orders: KitchenOrder[],
+  recipes: Recipe[],
+  stockItems: StockItem[],
+  expenses: ExpenseRecord[],
+  wastes: FoodWasteRecord[],
+  dateFilter?: string
+): NetProfitLossSummary {
+  const filteredOrders = dateFilter
+    ? orders.filter((o) => {
+        const d = new Date(o.createdAtMs);
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+          d.getDate()
+        ).padStart(2, '0')}`;
+        return key === dateFilter;
+      })
+    : orders;
+
+  const filteredExpenses = dateFilter
+    ? expenses.filter((e) => e.date === dateFilter)
+    : expenses;
+  const filteredWastes = dateFilter
+    ? wastes.filter((w) => w.date === dateFilter)
+    : wastes;
+
+  const revenue = filteredOrders.reduce((acc, o) => acc + o.totalAmount, 0);
+  let hppSold = 0;
+  for (const ord of filteredOrders) {
+    for (const item of ord.items) {
+      const rec = recipes.find((r) => r.id === item.recipeId);
+      if (!rec) continue;
+      hppSold += calculateRecipeHpp(rec, stockItems).hppPerPortion * item.quantity;
+    }
+  }
+  const grossProfit = revenue - hppSold;
+  const totalExpenses = filteredExpenses.reduce((acc, e) => acc + e.amount, 0);
+  const wasteLoss = filteredWastes.reduce((acc, w) => acc + w.estimatedLoss, 0);
+  const netProfit = grossProfit - totalExpenses - wasteLoss;
+  const netMarginPct = revenue > 0 ? Math.round((netProfit / revenue) * 1000) / 10 : 0;
+  const foodCostPct = revenue > 0 ? Math.round((hppSold / revenue) * 1000) / 10 : 0;
+
+  return {
+    ordersCount: filteredOrders.length,
+    revenue,
+    hppSold,
+    grossProfit,
+    expenses: totalExpenses,
+    wasteLoss,
+    netProfit,
+    netMarginPct,
+    foodCostPct,
+  };
+}
+
+export interface TableLiveInfo {
+  table: DiningTable;
+  status: TableStatus;
+  activeOrders: KitchenOrder[];
+  totalBill: number;
+  unpaidTotal: number;
+  guestNames: string[];
+}
+
+export function resolveTableLiveStatus(
+  table: DiningTable,
+  orders: KitchenOrder[]
+): TableLiveInfo {
+  const normalizedLabel = table.label.trim().toLowerCase();
+  const activeOrders = orders.filter(
+    (o) =>
+      o.status !== 'diantar' &&
+      o.tableNumber.trim().toLowerCase() === normalizedLabel
+  );
+  const totalBill = activeOrders.reduce((sum, o) => sum + o.totalAmount, 0);
+  const unpaidTotal = activeOrders
+    .filter((o) => !o.paymentMethod || o.paymentMethod === 'Belum Bayar')
+    .reduce((sum, o) => sum + o.totalAmount, 0);
+  const guestNames = Array.from(
+    new Set(activeOrders.map((o) => o.customerName).filter(Boolean))
+  );
+
+  let status: TableStatus = table.manualStatus === 'siap_dibersihkan' ? 'siap_dibersihkan' : 'kosong';
+  if (activeOrders.length > 0) {
+    const allReady = activeOrders.every((o) => o.status === 'selesai');
+    const hasUnpaid = activeOrders.some(
+      (o) => !o.paymentMethod || o.paymentMethod === 'Belum Bayar'
+    );
+    status = allReady || hasUnpaid ? 'menunggu_bayar' : 'terisi';
+  }
+
+  return {
+    table,
+    status,
+    activeOrders,
+    totalBill,
+    unpaidTotal,
+    guestNames,
+  };
+}
+
+export interface SplitBillShare {
+  label: string;
+  items: { name: string; quantity: number; amount: number }[];
+  subtotal: number;
+  discountShare: number;
+  total: number;
+}
+
+export function splitBillEvenly(totalAmount: number, peopleCount: number): SplitBillShare[] {
+  const safeTotal = Math.max(0, Math.round(Number(totalAmount) || 0));
+  const safeCount = Math.max(1, Math.min(20, Math.floor(Number(peopleCount) || 1)));
+  const baseShare = Math.floor(safeTotal / safeCount);
+  const remainder = safeTotal - baseShare * safeCount;
+
+  return Array.from({ length: safeCount }, (_, idx) => {
+    const share = baseShare + (idx < remainder ? 1 : 0);
+    return {
+      label: `Orang ${idx + 1}`,
+      items: [],
+      subtotal: share,
+      discountShare: 0,
+      total: share,
+    };
+  });
+}
+
+export function splitBillByItems(
+  items: OrderItem[],
+  assignments: Record<number, number>,
+  peopleCount: number,
+  discountAmount = 0
+): SplitBillShare[] {
+  const safeCount = Math.max(1, Math.min(20, Math.floor(Number(peopleCount) || 1)));
+  const shares: SplitBillShare[] = Array.from({ length: safeCount }, (_, idx) => ({
+    label: `Orang ${idx + 1}`,
+    items: [],
+    subtotal: 0,
+    discountShare: 0,
+    total: 0,
+  }));
+
+  items.forEach((item, idx) => {
+    const rawTarget = assignments[idx] ?? 0;
+    const personIdx = Math.max(0, Math.min(safeCount - 1, Math.floor(rawTarget)));
+    const amount = Math.max(0, item.unitPrice * item.quantity);
+    shares[personIdx].items.push({
+      name: item.name,
+      quantity: item.quantity,
+      amount,
+    });
+    shares[personIdx].subtotal += amount;
+  });
+
+  const grandSubtotal = shares.reduce((acc, s) => acc + s.subtotal, 0);
+  const safeDiscount = Math.min(grandSubtotal, Math.max(0, Math.round(Number(discountAmount) || 0)));
+
+  if (grandSubtotal > 0 && safeDiscount > 0) {
+    let allocated = 0;
+    shares.forEach((s, idx) => {
+      if (idx === shares.length - 1) {
+        s.discountShare = Math.max(0, safeDiscount - allocated);
+      } else {
+        const proportional = Math.round((s.subtotal / grandSubtotal) * safeDiscount);
+        s.discountShare = Math.min(s.subtotal, proportional);
+        allocated += s.discountShare;
+      }
+      s.total = Math.max(0, s.subtotal - s.discountShare);
+    });
+  } else {
+    shares.forEach((s) => {
+      s.total = s.subtotal;
+    });
+  }
+
+  return shares;
+}
+
+export function buildPushPayload(
+  channel: PushChannelKey,
+  meta: {
+    title: string;
+    body: string;
+    tag?: string;
+    url?: string;
+    urgent?: boolean;
+  }
+): PushNotificationPayload {
+  const defaultUrls: Record<PushChannelKey, string> = {
+    newOrder: '/#kds',
+    overdueOrder: '/#kds',
+    lowStock: '/#stock',
+    menuSoldOut: '/#pos',
+    handoverDaily: '/#handover',
+  };
+  return {
+    channel,
+    title: meta.title.trim().slice(0, 80) || 'Kitchen Helper',
+    body: meta.body.trim().slice(0, 220),
+    tag: meta.tag || `kh-${channel}`,
+    url: meta.url || defaultUrls[channel],
+    urgent: Boolean(meta.urgent || channel === 'newOrder' || channel === 'overdueOrder'),
+  };
+}
+
+function parseTimeToMinutes(hhmm: string): number {
+  const [h, m] = String(hhmm || '').split(':').map((n) => parseInt(n, 10));
+  if (Number.isNaN(h) || Number.isNaN(m)) return -1;
+  return h * 60 + m;
+}
+
+export function hasReservationConflict(
+  existing: TableReservation[],
+  candidate: { id?: string; date: string; time: string; tableLabel: string; status?: TableReservation['status'] },
+  windowMinutes = 90
+): TableReservation | null {
+  if (candidate.status === 'batal' || candidate.status === 'selesai') return null;
+  const candTable = candidate.tableLabel.trim().toLowerCase();
+  const candMin = parseTimeToMinutes(candidate.time);
+  if (!candTable || candMin < 0) return null;
+
+  for (const res of existing) {
+    if (candidate.id && res.id === candidate.id) continue;
+    if (res.status === 'batal' || res.status === 'selesai') continue;
+    if (res.date !== candidate.date) continue;
+    if (res.tableLabel.trim().toLowerCase() !== candTable) continue;
+    const resMin = parseTimeToMinutes(res.time);
+    if (resMin < 0) continue;
+    if (Math.abs(resMin - candMin) < windowMinutes) {
+      return res;
+    }
+  }
+  return null;
+}
+
+export interface DailyTargetProgress {
+  target: number;
+  revenue: number;
+  percent: number;
+  clampedPercent: number;
+  remaining: number;
+  achieved: boolean;
+}
+
+export function calculateDailyTargetProgress(
+  todayRevenue: number,
+  target: number
+): DailyTargetProgress {
+  const safeTarget = Math.max(0, Math.round(Number(target) || 0));
+  const safeRevenue = Math.max(0, Math.round(Number(todayRevenue) || 0));
+  if (safeTarget <= 0) {
+    return {
+      target: 0,
+      revenue: safeRevenue,
+      percent: 0,
+      clampedPercent: 0,
+      remaining: 0,
+      achieved: false,
+    };
+  }
+  const rawPct = Math.round((safeRevenue / safeTarget) * 100);
+  const remaining = Math.max(0, safeTarget - safeRevenue);
+  return {
+    target: safeTarget,
+    revenue: safeRevenue,
+    percent: rawPct,
+    clampedPercent: Math.min(100, Math.max(0, rawPct)),
+    remaining,
+    achieved: safeRevenue >= safeTarget,
+  };
+}
+
+export type KitchenUnitFamily = 'weight' | 'volume' | 'count';
+export type KitchenCalcUnit =
+  | 'kg'
+  | 'gram'
+  | 'ons'
+  | 'mg'
+  | 'liter'
+  | 'ml'
+  | 'sdm'
+  | 'sdt'
+  | 'cup'
+  | 'pcs'
+  | 'pack'
+  | 'lusin'
+  | 'kodi';
+
+const KITCHEN_UNIT_META: Record<KitchenCalcUnit, { family: KitchenUnitFamily; factor: number; label: string }> = {
+  kg: { family: 'weight', factor: 1000, label: 'Kilogram (kg)' },
+  gram: { family: 'weight', factor: 1, label: 'Gram (g)' },
+  ons: { family: 'weight', factor: 100, label: 'Ons (100 g)' },
+  mg: { family: 'weight', factor: 0.001, label: 'Miligram (mg)' },
+  liter: { family: 'volume', factor: 1000, label: 'Liter (L)' },
+  ml: { family: 'volume', factor: 1, label: 'Mililiter (ml)' },
+  sdm: { family: 'volume', factor: 15, label: 'Sendok Makan (15 ml)' },
+  sdt: { family: 'volume', factor: 5, label: 'Sendok Teh (5 ml)' },
+  cup: { family: 'volume', factor: 240, label: 'Cup / Gelas (240 ml)' },
+  pcs: { family: 'count', factor: 1, label: 'Pcs / Buah' },
+  pack: { family: 'count', factor: 1, label: 'Pack' },
+  lusin: { family: 'count', factor: 12, label: 'Lusin (12 pcs)' },
+  kodi: { family: 'count', factor: 20, label: 'Kodi (20 pcs)' },
+};
+
+export function getKitchenUnitMeta(unit: KitchenCalcUnit) {
+  return KITCHEN_UNIT_META[unit];
+}
+
+export function getCompatibleKitchenUnits(unit: KitchenCalcUnit): KitchenCalcUnit[] {
+  const family = KITCHEN_UNIT_META[unit].family;
+  return (Object.keys(KITCHEN_UNIT_META) as KitchenCalcUnit[]).filter(
+    (k) => KITCHEN_UNIT_META[k].family === family
+  );
+}
+
+export function convertKitchenUnit(
+  value: number,
+  fromUnit: KitchenCalcUnit,
+  toUnit: KitchenCalcUnit
+): number | null {
+  if (!Number.isFinite(value)) return null;
+  const from = KITCHEN_UNIT_META[fromUnit];
+  const to = KITCHEN_UNIT_META[toUnit];
+  if (!from || !to || from.family !== to.family) return null;
+  const inBase = value * from.factor;
+  const result = inBase / to.factor;
+  return Math.round(result * 10000) / 10000;
+}
+
+export interface AutoShoppingPlanInput {
+  recipeId: string;
+  portions: number;
+}
+
+export interface AutoShoppingPlanRow {
+  stockItemId: string;
+  name: string;
+  unit: StockUnit;
+  required: number;
+  available: number;
+  shortage: number;
+  unitCost: number;
+  estimatedCost: number;
+  sourceRecipes: string[];
+}
+
+export interface AutoShoppingPlanResult {
+  rows: AutoShoppingPlanRow[];
+  shortageRows: AutoShoppingPlanRow[];
+  totalEstimatedCost: number;
+}
+
+export function buildAutoShoppingPlan(
+  planItems: AutoShoppingPlanInput[],
+  recipes: Recipe[],
+  stockItems: StockItem[]
+): AutoShoppingPlanResult {
+  const map = new Map<
+    string,
+    {
+      stockItemId: string;
+      name: string;
+      unit: StockUnit;
+      required: number;
+      available: number;
+      unitCost: number;
+      sourceRecipes: Set<string>;
+    }
+  >();
+
+  for (const entry of planItems) {
+    const qty = Math.max(0, Number(entry.portions) || 0);
+    if (qty <= 0) continue;
+    const recipe = recipes.find((r) => r.id === entry.recipeId);
+    if (!recipe) continue;
+    const factor = qty / (recipe.basePortions > 0 ? recipe.basePortions : 1);
+    for (const ing of recipe.ingredients) {
+      if (!ing.stockItemId || ing.amount <= 0) continue;
+      const matched = stockItems.find((s) => s.id === ing.stockItemId);
+      const targetUnit: StockUnit = matched ? matched.unit : ing.unit;
+      const rawAmount = ing.amount * factor;
+      const converted = matched
+        ? convertStockUnit(rawAmount, ing.unit, matched.unit) ?? rawAmount
+        : rawAmount;
+      const prev = map.get(ing.stockItemId) || {
+        stockItemId: ing.stockItemId,
+        name: matched?.name || ing.name,
+        unit: targetUnit,
+        required: 0,
+        available: matched ? Math.max(0, matched.quantity) : 0,
+        unitCost: matched ? Math.max(0, matched.unitCost) : 0,
+        sourceRecipes: new Set<string>(),
+      };
+      prev.required += converted;
+      prev.sourceRecipes.add(recipe.name);
+      map.set(ing.stockItemId, prev);
+    }
+  }
+
+  const rows: AutoShoppingPlanRow[] = Array.from(map.values())
+    .map((entry) => {
+      const required = Math.round(entry.required * 100) / 100;
+      const available = Math.round(entry.available * 100) / 100;
+      const shortage = Math.max(0, Math.round((required - available) * 100) / 100);
+      const estimatedCost = Math.round(shortage * entry.unitCost);
+      return {
+        stockItemId: entry.stockItemId,
+        name: entry.name,
+        unit: entry.unit,
+        required,
+        available,
+        shortage,
+        unitCost: entry.unitCost,
+        estimatedCost,
+        sourceRecipes: Array.from(entry.sourceRecipes),
+      };
+    })
+    .sort((a, b) => {
+      if ((b.shortage > 0 ? 1 : 0) !== (a.shortage > 0 ? 1 : 0)) {
+        return (b.shortage > 0 ? 1 : 0) - (a.shortage > 0 ? 1 : 0);
+      }
+      return b.estimatedCost - a.estimatedCost;
+    });
+
+  const shortageRows = rows.filter((r) => r.shortage > 0);
+  const totalEstimatedCost = shortageRows.reduce((sum, r) => sum + r.estimatedCost, 0);
+  return { rows, shortageRows, totalEstimatedCost };
+}
+
+export function formatAutoShoppingWaMessage(
+  plan: AutoShoppingPlanResult,
+  brandingName: string,
+  todayStr: string,
+  note?: string
+): string {
+  if (plan.shortageRows.length === 0) {
+    return `Stok dapur ${brandingName} (${todayStr}) sudah cukup untuk rencana produksi ini.`;
+  }
+  const lines = plan.shortageRows.map(
+    (row, idx) =>
+      `${idx + 1}. ${row.name} — kurang ${row.shortage} ${row.unit} (butuh ${row.required}, stok ${row.available}) · est. ${formatRupiah(row.estimatedCost)}`
+  );
+  return `*BELANJA OTOMATIS ${brandingName.toUpperCase()}*\nTanggal: ${todayStr}\n${note ? `Catatan: ${note}\n` : ''}\n${lines.join('\n')}\n\nEstimasi Total: ${formatRupiah(plan.totalEstimatedCost)}\nDikirim dari Kitchen Helper`;
+}
+
+
 

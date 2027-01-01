@@ -38,6 +38,7 @@ interface RecipesViewProps {
   onAddRecipe: (recipe: Recipe) => void;
   onUpdateRecipe: (recipe: Recipe) => void;
   onDeleteRecipe: (id: string) => void;
+  onOpenUnitShopping?: (initialTab?: 'converter' | 'shopping') => void;
 }
 
 const DEFAULT_CATEGORIES: RecipeCategory[] = ['Makanan Utama', 'Appetizer', 'Dessert', 'Minuman'];
@@ -50,6 +51,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
   onAddRecipe,
   onUpdateRecipe,
   onDeleteRecipe,
+  onOpenUnitShopping,
 }) => {
   const categoryOptions = useMemo(
     () => Array.from(new Set([...menuCategories, ...recipes.map((r) => r.category)])),
@@ -982,16 +984,28 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
             Cek takaran otomatis, hitung HPP & margin cuan, plus Mode Masak layar penuh
           </p>
         </div>
-        {canManage && (
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="min-h-[48px] px-5 rounded-2xl bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] hover:brightness-105 text-white font-bold text-sm sm:text-base inline-flex items-center gap-2 shadow-md shadow-[#7c3aed]/20"
-          >
-            <Plus className="w-5 h-5" />
-            Tambah Resep
-          </button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {onOpenUnitShopping && (
+            <button
+              type="button"
+              onClick={() => onOpenUnitShopping('converter')}
+              className="min-h-[48px] px-4 rounded-2xl bg-white/90 dark:bg-[#221b38] border border-[#e3dbf5] dark:border-[#342a54] hover:border-[#7c3aed]/50 font-bold text-sm text-[#1f1735] dark:text-[#f5f2ff] inline-flex items-center gap-2 transition whitespace-nowrap"
+            >
+              <Calculator className="w-5 h-5 text-[#5b2eff] dark:text-[#c4b5fd]" />
+              <span>Konverter &amp; Belanja</span>
+            </button>
+          )}
+          {canManage && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="min-h-[48px] px-5 rounded-2xl bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] hover:brightness-105 text-white font-bold text-sm sm:text-base inline-flex items-center gap-2 shadow-md shadow-[#7c3aed]/20"
+            >
+              <Plus className="w-5 h-5" />
+              Tambah Resep
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-1.5 bg-[#f2ecff] dark:bg-[#221b38] p-1 rounded-2xl border border-[#e3dbf5] dark:border-[#342a54] w-fit">

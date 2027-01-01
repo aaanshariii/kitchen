@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  CalendarClock,
   ClipboardCheck,
+  ClipboardList,
   Compass,
   Flame,
   Package,
@@ -14,11 +16,13 @@ import {
 import type {
   ActiveTab,
   KitchenOrder,
+  PreOrder,
   PrepTask,
   Recipe,
   StaffMember,
   StockItem,
   Supplier,
+  TableReservation,
 } from '../types/kitchen';
 import { type GlobalSearchResult, searchGlobalEntities } from '../utils/kitchenLogic';
 
@@ -30,6 +34,8 @@ interface GlobalSearchModalProps {
   prepTasks: PrepTask[];
   staffMembers: StaffMember[];
   suppliers: Supplier[];
+  reservations?: TableReservation[];
+  preOrders?: PreOrder[];
   navItems: { id: ActiveTab; label: string }[];
   onSelectTab: (tab: ActiveTab) => void;
   onClose: () => void;
@@ -40,6 +46,8 @@ const GROUP_ICON: Record<GlobalSearchResult['group'], React.ReactNode> = {
   Menu: <UtensilsCrossed className="w-4 h-4" />,
   Stok: <Package className="w-4 h-4" />,
   Order: <Flame className="w-4 h-4" />,
+  Reservasi: <CalendarClock className="w-4 h-4" />,
+  'Pre-Order': <ClipboardList className="w-4 h-4" />,
   Prep: <ClipboardCheck className="w-4 h-4" />,
   Tim: <Users className="w-4 h-4" />,
   Supplier: <Truck className="w-4 h-4" />,
@@ -53,6 +61,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   prepTasks,
   staffMembers,
   suppliers,
+  reservations = [],
+  preOrders = [],
   navItems,
   onSelectTab,
   onClose,
@@ -77,9 +87,11 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         prepTasks,
         staffMembers,
         suppliers,
+        reservations,
+        preOrders,
         navItems,
       }),
-    [query, recipes, stockItems, orders, prepTasks, staffMembers, suppliers, navItems]
+    [query, recipes, stockItems, orders, prepTasks, staffMembers, suppliers, reservations, preOrders, navItems]
   );
 
   useEffect(() => {

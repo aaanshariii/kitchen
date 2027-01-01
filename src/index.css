@@ -1,6 +1,5 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
-@import "leaflet/dist/leaflet.css";
 
 @theme {
   --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
@@ -127,11 +126,6 @@
   .kds-new-alert {
     animation: none;
   }
-}
-
-/* Soften Leaflet map controls slightly in dark mode for comfortable night shift viewing */
-.dark .leaflet-tile-pane {
-  filter: brightness(0.86) contrast(1.06) saturate(0.85);
 }
 
 @media print {

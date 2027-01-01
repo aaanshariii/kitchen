@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Edit3,
   Flame,
   Minus,
+  Package,
   Plus,
   Receipt,
   Search,
@@ -17,9 +19,16 @@ import type {
   OrderItem,
   PaymentMethod,
   Recipe,
+  RecipeIngredient,
   StaffProfile,
+  StockItem,
+  StockUnit,
 } from '../types/kitchen';
-import { calculatePosTotals, formatRupiah } from '../utils/kitchenLogic';
+import {
+  calculateMaxServablePortions,
+  calculatePosTotals,
+  formatRupiah,
+} from '../utils/kitchenLogic';
 import { canManageKitchen } from '../utils/pinAuth';
 import { ImagePickerField } from './ImagePickerField';
 
@@ -37,27 +46,39 @@ export interface PosCheckoutPayload {
 interface MenuPosViewProps {
   user: StaffProfile;
   recipes: Recipe[];
+  stockItems: StockItem[];
   menuCategories: string[];
   recentOrders: KitchenOrder[];
+  preselectedTable?: string;
+  onClearPreselectedTable?: () => void;
+  preselectedCustomer?: string;
+  onClearPreselectedCustomer?: () => void;
   onCheckout: (payload: PosCheckoutPayload) => void;
   onToggleAvailable: (recipeId: string) => void;
   onSaveRecipeQuick: (recipe: Recipe, isNew: boolean) => void;
   onDeleteRecipe: (recipeId: string) => void;
   onViewReceipt: (order: KitchenOrder) => void;
   onGoRecipes: () => void;
+  onGoStock?: () => void;
 }
 
 export const MenuPosView: React.FC<MenuPosViewProps> = ({
   user,
   recipes,
+  stockItems,
   menuCategories,
   recentOrders,
+  preselectedTable,
+  onClearPreselectedTable,
+  preselectedCustomer,
+  onClearPreselectedCustomer,
   onCheckout,
   onToggleAvailable,
   onSaveRecipeQuick,
   onDeleteRecipe,
   onViewReceipt,
   onGoRecipes,
+  onGoStock,
 }) => {
   const isManager = canManageKitchen(user.role);
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
@@ -80,8 +101,40 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
   const [formCategory, setFormCategory] = useState(menuCategories[0] || 'Makanan Utama');
   const [formPrice, setFormPrice] = useState('25000');
   const [formPrepMinutes, setFormPrepMinutes] = useState('10');
+  const [formBasePortions, setFormBasePortions] = useState('10');
   const [formImage, setFormImage] = useState<string | undefined>(undefined);
   const [formAvailable, setFormAvailable] = useState(true);
+  const [formIngredients, setFormIngredients] = useState<RecipeIngredient[]>([]);
+
+  React.useEffect(() => {
+    if (preselectedTable) {
+      setTableNumber(preselectedTable);
+      onClearPreselectedTable?.();
+    }
+  }, [preselectedTable, onClearPreselectedTable]);
+
+  React.useEffect(() => {
+    if (preselectedCustomer) {
+      setCustomerName(preselectedCustomer);
+      onClearPreselectedCustomer?.();
+    }
+  }, [preselectedCustomer, onClearPreselectedCustomer]);
+
+  const servabilityById = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof calculateMaxServablePortions>>();
+    for (const r of recipes) {
+      map.set(r.id, calculateMaxServablePortions(r, stockItems));
+    }
+    return map;
+  }, [recipes, stockItems]);
+
+  const lowMenuStockCount = useMemo(() => {
+    let count = 0;
+    servabilityById.forEach((sv) => {
+      if (sv.status === 'habis' || sv.status === 'menipis') count += 1;
+    });
+    return count;
+  }, [servabilityById]);
 
   const categories = useMemo(() => {
     const merged = Array.from(new Set([...menuCategories, ...recipes.map((r) => r.category)]));
@@ -126,6 +179,21 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
 
   const totals = calculatePosTotals(cartItems, rawDiscount, rawPaid);
 
+  const cartShortageWarnings = useMemo(() => {
+    const warnings: string[] = [];
+    for (const item of cartItems) {
+      const sv = servabilityById.get(item.recipeId);
+      if (sv?.hasLinkedIngredients && sv.maxPortions !== null && item.quantity > sv.maxPortions) {
+        warnings.push(
+          `${item.name}: pesan ${item.quantity}, sisa stok cukup ~${sv.maxPortions} porsi${
+            sv.limitingIngredientName ? ` (${sv.limitingIngredientName})` : ''
+          }`
+        );
+      }
+    }
+    return warnings;
+  }, [cartItems, servabilityById]);
+
   const updateCartQty = (recipeId: string, delta: number) => {
     setCart((prev) => {
       const next = new Map(prev);
@@ -143,8 +211,10 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
     setFormCategory(menuCategories[0] || 'Makanan Utama');
     setFormPrice('25000');
     setFormPrepMinutes('10');
+    setFormBasePortions('10');
     setFormImage(undefined);
     setFormAvailable(true);
+    setFormIngredients([]);
     setModalOpen(true);
   };
 
@@ -154,9 +224,20 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
     setFormCategory(recipe.category);
     setFormPrice(String(recipe.price));
     setFormPrepMinutes(String(recipe.prepMinutes));
+    setFormBasePortions(String(recipe.basePortions || 10));
     setFormImage(recipe.imageUrl);
     setFormAvailable(recipe.available !== false);
+    setFormIngredients(recipe.ingredients.map((i) => ({ ...i })));
     setModalOpen(true);
+  };
+
+  const handleAddIngredientRow = () => {
+    const first = stockItems[0];
+    if (!first) return;
+    setFormIngredients((prev) => [
+      ...prev,
+      { stockItemId: first.id, name: first.name, amount: 1, unit: first.unit },
+    ]);
   };
 
   const handleSaveMenu = (e: React.FormEvent) => {
@@ -164,6 +245,8 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
     if (!isManager || !formName.trim()) return;
     const price = Math.max(0, parseInt(formPrice.replace(/\D/g, ''), 10) || 0);
     const prepMinutes = Math.max(1, parseInt(formPrepMinutes, 10) || 10);
+    const basePortions = Math.max(1, parseInt(formBasePortions, 10) || 10);
+    const cleanedIngredients = formIngredients.filter((ing) => ing.stockItemId && ing.amount > 0);
     if (editingRecipe) {
       onSaveRecipeQuick(
         {
@@ -172,8 +255,10 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
           category: formCategory,
           price,
           prepMinutes,
+          basePortions,
           imageUrl: formImage,
           available: formAvailable,
+          ingredients: cleanedIngredients,
         },
         false
       );
@@ -182,12 +267,12 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
         id: `rec-${Date.now()}`,
         name: formName.trim(),
         category: formCategory,
-        basePortions: 10,
+        basePortions,
         prepMinutes,
         price,
         available: formAvailable,
         imageUrl: formImage,
-        ingredients: [],
+        ingredients: cleanedIngredients,
         steps: [
           {
             stepNumber: 1,
@@ -237,6 +322,24 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {onGoStock && (
+            <button
+              type="button"
+              onClick={onGoStock}
+              className={`min-h-[44px] px-4 rounded-2xl border text-sm font-bold inline-flex items-center gap-2 transition ${
+                lowMenuStockCount > 0
+                  ? 'bg-[#ffe8dc] dark:bg-[#3d2116] border-[#f9c2a6] dark:border-[#6e3e27] text-[#9a3412] dark:text-[#fed7aa]'
+                  : 'y2k-card text-[#3b3054] dark:text-[#d5cdee] hover:bg-[#f2edff] dark:hover:bg-[#231b3d]'
+              }`}
+            >
+              <Package className="w-4 h-4" />
+              <span>
+                {lowMenuStockCount > 0
+                  ? `${lowMenuStockCount} Menu Stok Tipis/Habis`
+                  : 'Stok Dapur'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onGoRecipes}
@@ -320,6 +423,9 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
               {filteredRecipes.map((recipe) => {
                 const isAvailable = recipe.available !== false;
                 const qtyInCart = cart.get(recipe.id) || 0;
+                const sv = servabilityById.get(recipe.id);
+                const isStockEmpty = Boolean(sv?.hasLinkedIngredients && sv.status === 'habis');
+                const isStockLow = Boolean(sv?.hasLinkedIngredients && sv.status === 'menipis');
                 return (
                   <article
                     key={recipe.id}
@@ -347,6 +453,21 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
                             </span>
                           </div>
                         )}
+                        {isAvailable && sv?.hasLinkedIngredients && (
+                          <span
+                            className={`absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-xl text-[11px] font-extrabold tabular-nums shadow-sm ${
+                              isStockEmpty
+                                ? 'bg-[#e11d48] text-white'
+                                : isStockLow
+                                ? 'bg-[#f59e0b] text-white'
+                                : 'bg-[#059669]/92 text-white'
+                            }`}
+                          >
+                            {isStockEmpty
+                              ? 'Bahan Habis!'
+                              : `Sisa ~${sv.maxPortions} porsi`}
+                          </span>
+                        )}
                         {qtyInCart > 0 && isAvailable && (
                           <span className="absolute top-2.5 right-2.5 min-w-[28px] h-7 px-2 rounded-full bg-[#5b2eff] text-white text-xs font-extrabold flex items-center justify-center font-mono tabular-nums shadow">
                             {qtyInCart}
@@ -364,6 +485,25 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
                         <p className="font-mono font-bold text-[#5b2eff] dark:text-[#c4b5fd] tabular-nums">
                           {formatRupiah(recipe.price)}
                         </p>
+                        {sv?.hasLinkedIngredients ? (
+                          <p
+                            className={`text-[11px] font-semibold leading-snug ${
+                              isStockEmpty
+                                ? 'text-[#be123c] dark:text-[#fda4af]'
+                                : isStockLow
+                                ? 'text-[#b45309] dark:text-[#fdba74]'
+                                : 'text-[#059669] dark:text-[#6ee7b7]'
+                            }`}
+                          >
+                            {isStockEmpty
+                              ? `Kurang: ${sv.missingIngredients.slice(0, 2).join(', ')}`
+                              : `Batas stok: ${sv.limitingIngredientName} (${sv.limitingStockRemaining} ${sv.limitingUnit})`}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] text-[#8c7fb0] dark:text-[#8679a8]">
+                            Belum terhubung stok bahan
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -717,6 +857,20 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
             </div>
           </div>
 
+          {cartShortageWarnings.length > 0 && (
+            <div className="rounded-2xl border border-[#f8b9cb] dark:border-[#78294c] bg-[#ffe2ea]/85 dark:bg-[#401528]/85 p-3 text-xs font-bold text-[#9f1239] dark:text-[#fecdd8] space-y-1">
+              <p className="inline-flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                Stok dapur mungkin tidak cukup:
+              </p>
+              {cartShortageWarnings.map((w, idx) => (
+                <p key={idx} className="font-medium pl-5">
+                  • {w}
+                </p>
+              ))}
+            </div>
+          )}
+
           <button
             type="button"
             disabled={cartItems.length === 0 || (paymentMethod === 'Tunai' && !totals.isPaidEnough)}
@@ -825,6 +979,127 @@ export const MenuPosView: React.FC<MenuPosViewProps> = ({
                   className="w-full min-h-[44px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3 text-sm font-mono tabular-nums"
                 />
               </div>
+            </div>
+
+            {/* Live Stock / Ingredient Linkage */}
+            <div className="rounded-2xl border border-[#e3dbf5] dark:border-[#342a54] bg-[#faf8ff] dark:bg-[#140f24] p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-extrabold text-[#1f1735] dark:text-[#f5f2ff] inline-flex items-center gap-1.5">
+                    <Package className="w-3.5 h-3.5 text-[#5b2eff] dark:text-[#c4b5fd]" />
+                    Hubungkan ke Stok Dapur (Sisa Porsi Otomatis)
+                  </p>
+                  <p className="text-[11px] text-[#6b5f87] dark:text-[#a89bc7]">
+                    Takaran bahan dihitung untuk <strong>{formBasePortions || 1} porsi</strong> resep.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="menu-base-portions" className="text-[11px] font-bold text-[#5e527a] dark:text-[#b9afd4]">
+                    Base
+                  </label>
+                  <input
+                    id="menu-base-portions"
+                    type="number"
+                    min={1}
+                    value={formBasePortions}
+                    onChange={(e) => setFormBasePortions(e.target.value)}
+                    className="w-16 min-h-[34px] rounded-lg border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#1a142d] text-xs font-mono px-2"
+                  />
+                  <button
+                    type="button"
+                    disabled={stockItems.length === 0}
+                    onClick={handleAddIngredientRow}
+                    className="min-h-[34px] px-2.5 rounded-lg bg-[#eee4ff] dark:bg-[#2b1d4a] text-[#5b2eff] dark:text-[#c4b5fd] text-xs font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Bahan
+                  </button>
+                </div>
+              </div>
+
+              {formIngredients.length === 0 ? (
+                <p className="text-xs text-[#6b5f87] dark:text-[#a89bc7]">
+                  Belum ada bahan tertaut. Klik <strong>+ Bahan</strong> agar sisa porsi dihitung otomatis dari Stok Dapur.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                  {formIngredients.map((ing, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                      <select
+                        aria-label={`Bahan stok ${idx + 1}`}
+                        value={ing.stockItemId}
+                        onChange={(e) => {
+                          const found = stockItems.find((s) => s.id === e.target.value);
+                          setFormIngredients((prev) =>
+                            prev.map((row, i) =>
+                              i === idx
+                                ? {
+                                    ...row,
+                                    stockItemId: e.target.value,
+                                    name: found?.name || row.name,
+                                    unit: found?.unit || row.unit,
+                                  }
+                                : row
+                            )
+                          );
+                        }}
+                        className="col-span-5 min-h-[36px] rounded-lg border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#1a142d] px-2 text-xs"
+                      >
+                        {stockItems.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.quantity} {s.unit})
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        aria-label={`Takaran bahan ${idx + 1}`}
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={ing.amount}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value);
+                          setFormIngredients((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, amount: Number.isFinite(val) ? val : 0 } : row
+                            )
+                          );
+                        }}
+                        className="col-span-3 min-h-[36px] rounded-lg border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#1a142d] px-2 text-xs font-mono"
+                      />
+                      <select
+                        aria-label={`Satuan bahan ${idx + 1}`}
+                        value={ing.unit}
+                        onChange={(e) => {
+                          const unit = e.target.value as StockUnit;
+                          setFormIngredients((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, unit } : row))
+                          );
+                        }}
+                        className="col-span-3 min-h-[36px] rounded-lg border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#1a142d] px-1.5 text-xs"
+                      >
+                        {(['Kg', 'Gram', 'Liter', 'Ml', 'Pcs', 'Ikat', 'Pack'] as const).map(
+                          (u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          )
+                        )}
+                      </select>
+                      <button
+                        type="button"
+                        aria-label={`Hapus bahan ${idx + 1}`}
+                        onClick={() =>
+                          setFormIngredients((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="col-span-1 min-h-[36px] rounded-lg text-[#be123c] hover:bg-[#ffe2ea] dark:hover:bg-[#401528] flex items-center justify-center"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <label className="flex items-center gap-2.5 text-sm font-semibold text-[#1f1735] dark:text-[#f5f2ff] cursor-pointer">

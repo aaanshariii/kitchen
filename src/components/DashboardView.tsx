@@ -2,24 +2,36 @@ import React, { useEffect, useState } from 'react';
 import {
   BarChart3,
   BookOpen,
+  Calculator,
+  CalendarClock,
+  Check,
   ClipboardCheck,
   ClipboardList,
   Clock,
   Flame,
   HelpCircle,
+  LayoutGrid,
   MessageCircle,
   Package,
+  Pencil,
   Settings,
   ShoppingBag,
   SlidersHorizontal,
+  Target,
   Trash2,
   Truck,
   Users,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type { ActiveTab, BrandingConfig, KitchenConfig, StaffProfile } from '../types/kitchen';
-import { getActiveShiftLabel } from '../utils/kitchenLogic';
+import {
+  calculateDailyTargetProgress,
+  formatRupiah,
+  getActiveShiftLabel,
+} from '../utils/kitchenLogic';
+import { canManageKitchen } from '../utils/pinAuth';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface DashboardViewProps {
@@ -31,11 +43,16 @@ interface DashboardViewProps {
   lowStockCount: number;
   expiringCount: number;
   prepRemainingCount: number;
+  todayRevenue: number;
+  upcomingReservationsCount: number;
+  activePreOrdersCount: number;
   simpleMode: boolean;
   onToggleSimpleMode: () => void;
   soundEnabled: boolean;
   onToggleSound: () => void;
   onNavigate: (tab: ActiveTab) => void;
+  onUpdateDailyTarget: (target: number) => void;
+  onOpenUnitShopping: (initialTab?: 'converter' | 'shopping') => void;
   onOpenWaShare: (message: string, defaultPhone?: string) => void;
 }
 
@@ -55,14 +72,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   lowStockCount,
   expiringCount,
   prepRemainingCount,
+  todayRevenue,
+  upcomingReservationsCount,
+  activePreOrdersCount,
   simpleMode,
   onToggleSimpleMode,
   soundEnabled,
   onToggleSound,
   onNavigate,
+  onUpdateDailyTarget,
+  onOpenUnitShopping,
   onOpenWaShare,
 }) => {
   const [now, setNow] = useState(() => new Date());
+  const [editingTarget, setEditingTarget] = useState(false);
+  const [targetDraft, setTargetDraft] = useState(String(config.dailyRevenueTarget || 1500000));
+  const canManage = canManageKitchen(user.role);
+
+  useEffect(() => {
+    setTargetDraft(String(config.dailyRevenueTarget || 1500000));
+  }, [config.dailyRevenueTarget]);
+
+  const targetProgress = calculateDailyTargetProgress(
+    todayRevenue,
+    config.dailyRevenueTarget || 1500000
+  );
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000);
@@ -94,11 +128,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     ctaClass: string;
   }[] = [
     {
-      id: 'attendance',
-      title: 'ABSEN SHIFT',
-      subtitle: 'Selfie + titik GPS auto keambil',
-      stat: `${shift.name} · ${shift.range}`,
-      icon: <Clock className="w-8 h-8" />,
+      id: 'bookings',
+      title: 'RESERVASI & PO',
+      subtitle: 'Jadwal meja tamu & pre-order catering',
+      stat: `${upcomingReservationsCount} reservasi · ${activePreOrdersCount} PO aktif`,
+      icon: <CalendarClock className="w-8 h-8" />,
       cardClass:
         'bg-gradient-to-br from-[#ddf8ee] to-[#c4f0df] text-[#0b4a37] border-[#ace3ce] hover:from-[#d1f3e7] hover:to-[#b6ebd7] dark:from-[#0e352b] dark:to-[#134639] dark:text-[#c7f9e7] dark:border-[#1f5d4d]',
       iconBgClass: 'bg-white/75 dark:bg-white/10 text-[#0b664b] dark:text-[#7ef2c9]',
@@ -157,7 +191,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   ];
 
   const visibleCards = simpleMode
-    ? mainCards.filter((c) => c.id === 'attendance' || c.id === 'prep' || c.id === 'stock')
+    ? mainCards.filter((c) => c.id === 'bookings' || c.id === 'prep' || c.id === 'stock')
     : mainCards;
 
   return (
@@ -245,6 +279,114 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
           </div>
         </div>
+      </section>
+
+      {/* Daily Revenue Target Progress Bar */}
+      <section className="y2k-card rounded-3xl p-4 sm:p-5 space-y-3" aria-label="Target Omzet Harian">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div
+              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                targetProgress.achieved
+                  ? 'bg-[#ddf8ee] dark:bg-[#0e352b] text-[#0b664b] dark:text-[#7ef2c9]'
+                  : 'bg-[#eee4ff] dark:bg-[#2b1d4a] text-[#5b2eff] dark:text-[#c4b5fd]'
+              }`}
+            >
+              <Target className="w-6 h-6" />
+            </div>
+            <div>
+              <p className="text-xs sm:text-sm font-bold text-[#5e527a] dark:text-[#b9afd4]">
+                Target Omzet Harian
+              </p>
+              <p className="font-mono text-xl sm:text-2xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff] tabular-nums">
+                {formatRupiah(targetProgress.revenue)}{' '}
+                <span className="text-sm sm:text-base font-bold text-[#6b5f87] dark:text-[#9f93be]">
+                  / {formatRupiah(targetProgress.target)}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span
+              className={`font-mono text-sm font-extrabold tabular-nums ${
+                targetProgress.achieved
+                  ? 'text-[#059669] dark:text-[#6ee7b7]'
+                  : 'text-[#5b2eff] dark:text-[#c4b5fd]'
+              }`}
+            >
+              {targetProgress.percent}% ·{' '}
+              {targetProgress.achieved
+                ? 'Target Tembus!'
+                : `Kurang ${formatRupiah(targetProgress.remaining)} lagi`}
+            </span>
+
+            {canManage && !editingTarget && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTargetDraft(String(config.dailyRevenueTarget || 1500000));
+                  setEditingTarget(true);
+                }}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#f4f0ff] dark:bg-[#221b38] hover:bg-[#ebe3ff] dark:hover:bg-[#2b2246] border border-[#e3dbf5] dark:border-[#342a54] text-xs font-bold text-[#4c2294] dark:text-[#c4b5fd] inline-flex items-center gap-1.5 transition"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Atur Target</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="h-3.5 w-full rounded-full bg-[#f2ecff] dark:bg-[#221b38] overflow-hidden border border-[#e3dbf5] dark:border-[#342a54]">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${
+              targetProgress.achieved
+                ? 'bg-gradient-to-r from-[#059669] to-[#34d399]'
+                : 'bg-gradient-to-r from-[#5b2eff] to-[#8b5cf6]'
+            }`}
+            style={{ width: `${Math.max(targetProgress.revenue > 0 ? 4 : 0, targetProgress.clampedPercent)}%` }}
+          />
+        </div>
+
+        {canManage && editingTarget && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const nextVal = Math.max(50000, parseInt(targetDraft.replace(/\D/g, ''), 10) || 1500000);
+              onUpdateDailyTarget(nextVal);
+              setEditingTarget(false);
+            }}
+            className="flex flex-wrap items-center gap-2 pt-1"
+          >
+            <label htmlFor="dash-target-input" className="text-xs font-bold text-[#473b66] dark:text-[#c9bfe2]">
+              Target baru (Rp):
+            </label>
+            <input
+              id="dash-target-input"
+              type="number"
+              min={50000}
+              step={50000}
+              value={targetDraft}
+              onChange={(e) => setTargetDraft(e.target.value)}
+              className="w-44 min-h-[40px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3 text-sm font-mono tabular-nums"
+            />
+            <button
+              type="submit"
+              className="min-h-[40px] px-4 rounded-xl bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] text-white text-xs font-bold inline-flex items-center gap-1"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Simpan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditingTarget(false)}
+              className="min-h-[40px] px-3 rounded-xl border border-[#dfd7f2] dark:border-[#342a54] text-xs font-bold text-[#5e527a] dark:text-[#b9afd4] inline-flex items-center gap-1"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Batal</span>
+            </button>
+          </form>
+        )}
       </section>
 
       {/* Big 3 Urgent Counters */}
@@ -396,11 +538,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </button>
         <button
           type="button"
+          onClick={() => onNavigate('tables')}
+          className="min-h-[50px] px-5 rounded-2xl y2k-card hover:bg-[#eef6ff] dark:hover:bg-[#192342] text-[#1f1735] dark:text-[#f5f2ff] font-bold text-base inline-flex items-center justify-center gap-2 transition"
+        >
+          <LayoutGrid className="w-5 h-5 text-[#2563eb] dark:text-[#93c5fd]" />
+          <span>Meja &amp; Bill</span>
+        </button>
+        <button
+          type="button"
           onClick={() => onNavigate('suppliers')}
           className="min-h-[50px] px-5 rounded-2xl y2k-card hover:bg-[#f2edff] dark:hover:bg-[#251c40] text-[#1f1735] dark:text-[#f5f2ff] font-bold text-base inline-flex items-center justify-center gap-2 transition"
         >
           <Truck className="w-5 h-5 text-[#059669] dark:text-[#6ee7b7]" />
           <span>Supplier &amp; Belanja</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenUnitShopping('converter')}
+          className="min-h-[50px] px-5 rounded-2xl y2k-card hover:bg-[#eee4ff] dark:hover:bg-[#2b1d4a] text-[#1f1735] dark:text-[#f5f2ff] font-bold text-base inline-flex items-center justify-center gap-2 transition"
+        >
+          <Calculator className="w-5 h-5 text-[#5b2eff] dark:text-[#c4b5fd]" />
+          <span>Konverter &amp; Belanja</span>
         </button>
         <button
           type="button"

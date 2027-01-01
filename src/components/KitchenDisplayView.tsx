@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BellRing,
@@ -9,6 +9,7 @@ import {
   Minimize2,
   Pencil,
   Plus,
+  Sun,
   Trash2,
   Utensils,
   Volume2,
@@ -18,11 +19,18 @@ import {
 import type { KitchenOrder, OrderStatus, Recipe, StaffProfile } from '../types/kitchen';
 import {
   formatRupiah,
-  getOrderElapsedMinutes,
+  getOrderCountdown,
+  getOrderEstimatedMinutes,
   isOrderOverdue,
   sortOrdersByPriority,
 } from '../utils/kitchenLogic';
 import { canManageKitchen } from '../utils/pinAuth';
+
+interface WakeLockSentinelLike {
+  released?: boolean;
+  release: () => Promise<void>;
+  addEventListener?: (type: string, listener: () => void) => void;
+}
 
 interface KitchenDisplayViewProps {
   user: StaffProfile;
@@ -77,11 +85,88 @@ export const KitchenDisplayView: React.FC<KitchenDisplayViewProps> = ({
   const [editCustomer, setEditCustomer] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editStatus, setEditStatus] = useState<OrderStatus>('baru');
+  const [editEstimatedMinutes, setEditEstimatedMinutes] = useState('15');
+
+  // Screen Wake Lock state
+  const wakeLockSupported =
+    typeof navigator !== 'undefined' && 'wakeLock' in navigator;
+  const [wakeLockWanted, setWakeLockWanted] = useState(false);
+  const [wakeLockActive, setWakeLockActive] = useState(false);
+  const [wakeLockNotice, setWakeLockNotice] = useState<string | null>(null);
+  const wakeLockSentinelRef = useRef<WakeLockSentinelLike | null>(null);
 
   const canManage = canManageKitchen(user.role);
 
+  const releaseWakeLock = useCallback(async () => {
+    const sentinel = wakeLockSentinelRef.current;
+    wakeLockSentinelRef.current = null;
+    if (sentinel) {
+      try {
+        await sentinel.release();
+      } catch {
+        // ignore release error
+      }
+    }
+    setWakeLockActive(false);
+  }, []);
+
+  const acquireWakeLock = useCallback(async () => {
+    if (!wakeLockSupported) {
+      setWakeLockNotice('Browser ini belum mendukung Layar Tetap Nyala otomatis.');
+      setWakeLockActive(false);
+      return false;
+    }
+    try {
+      const navWithWake = navigator as unknown as {
+        wakeLock?: { request: (type: 'screen') => Promise<WakeLockSentinelLike> };
+      };
+      if (!navWithWake.wakeLock) {
+        setWakeLockNotice('Browser ini belum mendukung Layar Tetap Nyala otomatis.');
+        return false;
+      }
+      const sentinel = await navWithWake.wakeLock.request('screen');
+      wakeLockSentinelRef.current = sentinel;
+      setWakeLockActive(true);
+      setWakeLockNotice(null);
+      sentinel.addEventListener?.('release', () => {
+        if (wakeLockSentinelRef.current === sentinel) {
+          wakeLockSentinelRef.current = null;
+          setWakeLockActive(false);
+        }
+      });
+      return true;
+    } catch {
+      setWakeLockActive(false);
+      setWakeLockNotice('Izin Layar Tetap Nyala ditolak atau mode hemat baterai aktif.');
+      return false;
+    }
+  }, [wakeLockSupported]);
+
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 5000);
+    if (!wakeLockWanted) {
+      void releaseWakeLock();
+      return;
+    }
+    void acquireWakeLock();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && wakeLockWanted) {
+        void acquireWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [wakeLockWanted, acquireWakeLock, releaseWakeLock]);
+
+  useEffect(() => {
+    return () => {
+      void releaseWakeLock();
+    };
+  }, [releaseWakeLock]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -129,17 +214,20 @@ export const KitchenDisplayView: React.FC<KitchenDisplayViewProps> = ({
     setEditCustomer(order.customerName);
     setEditNotes(order.notes || '');
     setEditStatus(order.status);
+    setEditEstimatedMinutes(String(getOrderEstimatedMinutes(order, recipes)));
   };
 
   const handleSaveEditOrder = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingOrder) return;
+    const parsedMinutes = Math.max(1, Math.min(180, parseInt(editEstimatedMinutes, 10) || 15));
     onUpdateOrder({
       ...editingOrder,
       tableNumber: editTable.trim() || editingOrder.tableNumber,
       customerName: editCustomer.trim() || editingOrder.customerName,
       notes: editNotes.trim(),
       status: editStatus,
+      estimatedMinutes: parsedMinutes,
     });
     setEditingOrder(null);
   };
@@ -194,7 +282,41 @@ export const KitchenDisplayView: React.FC<KitchenDisplayViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setFullscreen((v) => !v)}
+            aria-pressed={wakeLockWanted}
+            onClick={() => {
+              setWakeLockWanted((prev) => !prev);
+            }}
+            title={
+              wakeLockSupported
+                ? 'Cegah layar HP/tablet mati saat dapur sibuk'
+                : 'Browser tidak mendukung Screen Wake Lock API'
+            }
+            className={`min-h-[48px] px-4 rounded-2xl border font-bold text-sm inline-flex items-center gap-2 transition ${
+              wakeLockWanted && wakeLockActive
+                ? 'bg-gradient-to-r from-[#fef3c7] to-[#fde68a] dark:from-[#452e0d] dark:to-[#593a0f] border-[#fcd34d] dark:border-[#92611a] text-[#92400e] dark:text-[#fde68a]'
+                : wakeLockWanted
+                ? 'bg-[#eee4ff] dark:bg-[#2b1d4a] border-[#cfb5fb] dark:border-[#523987] text-[#5b2eff] dark:text-[#d6c2fc]'
+                : 'bg-[#f2ecff] dark:bg-[#221b38] border-[#dfd7f2] dark:border-[#342a54] text-[#5e527a] dark:text-[#b9afd4]'
+            }`}
+          >
+            <Sun className="w-5 h-5" />
+            {wakeLockWanted
+              ? wakeLockActive
+                ? 'Layar Nyala ON'
+                : 'Layar Nyala (Standby)'
+              : 'Layar Tetap Nyala'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setFullscreen((v) => {
+                const next = !v;
+                if (next && wakeLockSupported) {
+                  setWakeLockWanted(true);
+                }
+                return next;
+              })
+            }
             className="min-h-[48px] px-4 rounded-2xl bg-[#1f1735] dark:bg-[#f5f2ff] hover:opacity-90 text-white dark:text-[#1f1735] font-bold text-sm inline-flex items-center gap-2 transition"
           >
             {fullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
@@ -202,6 +324,23 @@ export const KitchenDisplayView: React.FC<KitchenDisplayViewProps> = ({
           </button>
         </div>
       </div>
+
+      {wakeLockNotice && (
+        <div
+          role="status"
+          className="rounded-2xl bg-[#ffe8dc] dark:bg-[#3d2116] border border-[#f9c2a6] dark:border-[#6e3e27] px-4 py-2.5 text-xs sm:text-sm font-semibold text-[#9a3412] dark:text-[#fed7aa] flex items-center justify-between gap-2"
+        >
+          <span>{wakeLockNotice}</span>
+          <button
+            type="button"
+            onClick={() => setWakeLockNotice(null)}
+            className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+            aria-label="Tutup pemberitahuan"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Repeating Alarm Banner for Unaccepted New Orders */}
       {newOrders.length > 0 && (
@@ -289,13 +428,26 @@ export const KitchenDisplayView: React.FC<KitchenDisplayViewProps> = ({
           </div>
         ) : (
           visibleOrders.map((order) => {
-            const elapsed = getOrderElapsedMinutes(order, nowMs);
-            const overdue = isOrderOverdue(order, nowMs, 15);
+            const countdown = getOrderCountdown(order, recipes, nowMs, 15);
+            const overdue = countdown.state === 'overdue' && order.status !== 'selesai' && order.status !== 'diantar';
             const timeStr = new Date(order.createdAtMs).toLocaleTimeString('id-ID', {
               hour: '2-digit',
               minute: '2-digit',
             });
             const isConfirming = confirmDeleteId === order.id;
+
+            let barTone = 'bg-gradient-to-r from-[#059669] to-[#34d399]';
+            let timerTextTone = 'text-[#065f46] dark:text-[#6ee7b7]';
+            if (countdown.state === 'overdue') {
+              barTone = 'bg-gradient-to-r from-[#e11d48] to-[#fb7185]';
+              timerTextTone = 'text-[#be123c] dark:text-[#fda4af]';
+            } else if (countdown.state === 'waspada') {
+              barTone = 'bg-gradient-to-r from-[#d97706] to-[#f59e0b]';
+              timerTextTone = 'text-[#b45309] dark:text-[#fcd34d]';
+            } else if (countdown.state === 'selesai') {
+              barTone = 'bg-gradient-to-r from-[#059669] to-[#10b981]';
+              timerTextTone = 'text-[#065f46] dark:text-[#a7f3d0]';
+            }
 
             let cardTone = 'y2k-card';
             let statusLabel = 'Udah Diantar';
@@ -346,22 +498,30 @@ export const KitchenDisplayView: React.FC<KitchenDisplayViewProps> = ({
                         {order.customerName} · Masuk {timeStr}
                       </p>
                     </div>
-                    <div
-                      className={`text-right font-mono font-extrabold tabular-nums ${
-                        overdue
-                          ? 'text-[#be123c] dark:text-[#fda4af]'
-                          : 'text-[#1f1735] dark:text-[#f5f2ff]'
-                      }`}
-                    >
+                    <div className={`text-right font-mono font-extrabold tabular-nums ${timerTextTone}`}>
                       <span className="inline-flex items-center gap-1 text-2xl">
                         <Clock className="w-5 h-5" />
-                        {elapsed}m
+                        {countdown.formatted}
                       </span>
-                      {overdue && (
-                        <p className="text-[11px] font-sans font-extrabold text-[#be123c] dark:text-[#fda4af]">
-                          OVERDUE
-                        </p>
-                      )}
+                      <p className="text-[11px] font-sans font-extrabold opacity-90">
+                        {countdown.state === 'overdue'
+                          ? 'OVERDUE'
+                          : countdown.state === 'waspada'
+                          ? `Waspada · ${countdown.estimatedMinutes}m`
+                          : countdown.state === 'selesai'
+                          ? `Durasi · Target ${countdown.estimatedMinutes}m`
+                          : `Target ${countdown.estimatedMinutes}m`}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Countdown Progress Bar */}
+                  <div className="mt-3">
+                    <div className="h-2.5 w-full rounded-full bg-white/70 dark:bg-[#140f24]/70 overflow-hidden border border-[#1f1735]/10 dark:border-white/10">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${barTone}`}
+                        style={{ width: `${countdown.progressPct}%` }}
+                      />
                     </div>
                   </div>
 
@@ -662,24 +822,43 @@ export const KitchenDisplayView: React.FC<KitchenDisplayViewProps> = ({
                   />
                 </div>
               </div>
-              <div>
-                <label
-                  htmlFor="eord-status"
-                  className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
-                >
-                  Status Order
-                </label>
-                <select
-                  id="eord-status"
-                  value={editStatus}
-                  onChange={(e) => setEditStatus(e.target.value as OrderStatus)}
-                  className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
-                >
-                  <option value="baru">Order Baru</option>
-                  <option value="dimasak">Lagi Dimasak</option>
-                  <option value="selesai">Siap Diantar</option>
-                  <option value="diantar">Udah Diantar</option>
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="eord-status"
+                    className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                  >
+                    Status Order
+                  </label>
+                  <select
+                    id="eord-status"
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value as OrderStatus)}
+                    className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3 text-base"
+                  >
+                    <option value="baru">Order Baru</option>
+                    <option value="dimasak">Lagi Dimasak</option>
+                    <option value="selesai">Siap Diantar</option>
+                    <option value="diantar">Udah Diantar</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="eord-est"
+                    className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                  >
+                    Target Masak (mnt)
+                  </label>
+                  <input
+                    id="eord-est"
+                    type="number"
+                    min="1"
+                    max="180"
+                    value={editEstimatedMinutes}
+                    onChange={(e) => setEditEstimatedMinutes(e.target.value)}
+                    className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base font-mono"
+                  />
+                </div>
               </div>
               <div>
                 <label

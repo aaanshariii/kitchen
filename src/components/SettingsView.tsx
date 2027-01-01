@@ -30,6 +30,7 @@ import type {
   CustomCategories,
   KitchenConfig,
   NavPreferences,
+  PushPreferences,
   RolePinMap,
   StaffProfile,
   UserRole,
@@ -41,6 +42,7 @@ import { playKitchenBell, speakIndonesian } from '../utils/sound';
 import { canManageKitchen, isValidPinFormat } from '../utils/pinAuth';
 import { isValidWaPhone, normalizeIndonesianPhone } from '../utils/kitchenLogic';
 import { PinGateModal } from './PinGateModal';
+import { PushSettingsCard } from './PushSettingsCard';
 import { StudioSettingsSection } from './StudioSettingsSection';
 
 interface SettingsViewProps {
@@ -55,6 +57,9 @@ interface SettingsViewProps {
   activityLogs: ActivityLog[];
   theme: 'light' | 'dark';
   onChangeTheme: (next: 'light' | 'dark') => void;
+  pushPrefs: PushPreferences;
+  onUpdatePushPrefs: (next: PushPreferences) => void;
+  onSendDailySummaryNow: () => void;
   simpleMode: boolean;
   soundEnabled: boolean;
   onChangeRole: (role: UserRole) => void;
@@ -101,7 +106,7 @@ const ROLE_OPTIONS: {
     role: 'head_chef',
     title: 'Head Chef',
     subtitle: 'Kapten dapur, full edit operasional & PIN',
-    access: 'Resep/HPP, stok, order, prep, absen, waste & tim',
+    access: 'Resep/HPP, stok, order, prep, reservasi/PO, waste & tim',
     icon: <ChefHat className="w-7 h-7" />,
     activeClass:
       'bg-gradient-to-br from-[#059669] to-[#0d9488] text-white border-[#059669] shadow-md shadow-emerald-600/20',
@@ -123,7 +128,7 @@ const ROLE_OPTIONS: {
     role: 'helper',
     title: 'Helper / Steward',
     subtitle: 'Tampilan simpel buat tugas harian sat-set',
-    access: 'Absen shift, ceklis prep, serah terima & waste',
+    access: 'Reservasi & PO, ceklis prep, serah terima & waste',
     icon: <ClipboardList className="w-7 h-7" />,
     activeClass:
       'bg-gradient-to-br from-[#2563eb] to-[#0284c7] text-white border-[#2563eb] shadow-md shadow-blue-600/20',
@@ -144,6 +149,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   activityLogs,
   theme,
   onChangeTheme,
+  pushPrefs,
+  onUpdatePushPrefs,
+  onSendDailySummaryNow,
   simpleMode,
   soundEnabled,
   onChangeRole,
@@ -171,7 +179,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [shiftStart, setShiftStart] = useState(config.shiftStart);
   const [shiftEnd, setShiftEnd] = useState(config.shiftEnd);
   const [headChefPhone, setHeadChefPhone] = useState(config.headChefPhone);
-  const [radiusMeters, setRadiusMeters] = useState(config.radiusMeters);
+  const [dailyRevenueTarget, setDailyRevenueTarget] = useState(
+    config.dailyRevenueTarget || 1500000
+  );
   const [confirmReset, setConfirmReset] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
@@ -206,7 +216,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setShiftStart(config.shiftStart);
     setShiftEnd(config.shiftEnd);
     setHeadChefPhone(config.headChefPhone);
-    setRadiusMeters(config.radiusMeters);
+    setDailyRevenueTarget(config.dailyRevenueTarget || 1500000);
   }, [config]);
 
   useEffect(() => {
@@ -229,15 +239,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     e.preventDefault();
     const cleanedName = kitchenName.trim() || config.name;
     const cleanedPhone = normalizeIndonesianPhone(headChefPhone) || config.headChefPhone;
-    const safeRadius = Math.min(500, Math.max(50, Number(radiusMeters) || 200));
+    const safeTarget = Math.max(50000, Math.round(Number(dailyRevenueTarget) || 1500000));
     onUpdateConfig({
       ...config,
       name: cleanedName,
       shiftStart: shiftStart || '07:00',
       shiftEnd: shiftEnd || '15:00',
       headChefPhone: cleanedPhone,
-      radiusMeters: safeRadius,
+      dailyRevenueTarget: safeTarget,
     });
+    setDailyRevenueTarget(safeTarget);
     setHeadChefPhone(cleanedPhone);
     showSaved(`Mantap! Setting dapur & WA (+${cleanedPhone}) udah kesimpen.`);
   };
@@ -732,6 +743,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
       </div>
 
+      {/* Web Push Notifications (Closed browser / Locked phone via Netlify VAPID) */}
+      <PushSettingsCard
+        role={user.role}
+        pushPrefs={pushPrefs}
+        onUpdatePushPrefs={onUpdatePushPrefs}
+        onSendDailySummaryNow={onSendDailySummaryNow}
+        onSavedNotice={showSaved}
+      />
+
       {/* Kitchen & Shift Settings */}
       <section className="y2k-card rounded-3xl p-6 space-y-4">
         <h2 className="text-xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff]">
@@ -796,18 +816,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
             </div>
             <div>
-              <label htmlFor="set-radius" className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1">
-                Radius Absen GPS (Meter)
+              <label htmlFor="set-target-omzet" className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1">
+                Target Omzet Harian (Rp)
               </label>
               <input
-                id="set-radius"
+                id="set-target-omzet"
                 type="number"
-                min={50}
-                max={500}
-                step={10}
-                value={radiusMeters}
-                onChange={(e) => setRadiusMeters(Number(e.target.value))}
-                className="w-full min-h-[48px] rounded-2xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base font-mono"
+                min={50000}
+                step={50000}
+                value={dailyRevenueTarget}
+                onChange={(e) => setDailyRevenueTarget(Number(e.target.value))}
+                className="w-full min-h-[48px] rounded-2xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base font-mono tabular-nums"
               />
             </div>
           </div>

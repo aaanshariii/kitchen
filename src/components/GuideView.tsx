@@ -1,5 +1,5 @@
 import React from 'react';
-import { BellRing, Camera, MessageCircle, Package, Volume2 } from 'lucide-react';
+import { BellRing, CalendarClock, MessageCircle, Package, Volume2 } from 'lucide-react';
 import type { ActiveTab } from '../types/kitchen';
 import { playKitchenBell, speakIndonesian } from '../utils/sound';
 
@@ -17,12 +17,12 @@ export const GuideView: React.FC<GuideViewProps> = ({
   const steps = [
     {
       number: '1',
-      title: 'Absen Selfie di HP',
-      desc: 'Tap kartu hijau ABSEN SHIFT, izinin kamera & lokasi di browser, terus tap Gaskan Absen Masuk.',
-      icon: <Camera className="w-8 h-8 text-[#0b664b] dark:text-[#7ef2c9]" />,
+      title: 'Atur Reservasi & PO',
+      desc: 'Tap kartu hijau RESERVASI & PO buat catat booking meja (anti bentrok!) atau pre-order catering lengkap dengan DP dan sisa tagihan.',
+      icon: <CalendarClock className="w-8 h-8 text-[#0b664b] dark:text-[#7ef2c9]" />,
       bg: 'bg-gradient-to-br from-[#ddf8ee] to-[#c9f2e4] border-[#ace3ce] text-[#0b4a37] dark:from-[#0e352b] dark:to-[#134639] dark:border-[#1f5d4d] dark:text-[#c7f9e7]',
-      action: () => onNavigate('attendance'),
-      cta: 'Gas Buka Absen',
+      action: () => onNavigate('bookings'),
+      cta: 'Buka Reservasi & PO',
     },
     {
       number: '2',

@@ -7,6 +7,10 @@
   NPM_FLAGS = "--legacy-peer-deps"
   VITE_BASE_PATH = "/"
 
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

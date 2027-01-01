@@ -2,13 +2,14 @@ import React from 'react';
 import {
   BarChart3,
   BookOpen,
+  CalendarClock,
   ChefHat,
   ClipboardCheck,
   ClipboardList,
-  Clock,
   Flame,
   HelpCircle,
   Home,
+  LayoutGrid,
   LogOut,
   Package,
   Search,
@@ -33,6 +34,7 @@ interface SidebarNavProps {
   onLogout: () => void;
   pendingOrdersCount: number;
   lowStockCount: number;
+  upcomingBookingsCount?: number;
   simpleMode: boolean;
 }
 
@@ -46,13 +48,14 @@ const ROLE_LABELS: Record<StaffProfile['role'], string> = {
 export const NAV_LABELS: Record<ActiveTab, string> = {
   dashboard: 'Beranda',
   pos: 'Menu & Kasir',
+  tables: 'Meja & Bill',
   kds: 'Order Masuk',
   recipes: 'Resep & HPP',
   stock: 'Stok Dapur',
   prep: 'Prep List',
   handover: 'Serah Terima',
   suppliers: 'Supplier',
-  attendance: 'Absen Shift',
+  bookings: 'Reservasi & PO',
   waste: 'Food Waste',
   reports: 'Laporan Cuan',
   team: 'Tim & Shift',
@@ -70,6 +73,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   onLogout,
   pendingOrdersCount,
   lowStockCount,
+  upcomingBookingsCount = 0,
   simpleMode,
 }) => {
   const itemMeta: Record<
@@ -78,6 +82,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   > = {
     dashboard: { label: NAV_LABELS.dashboard, icon: <Home className="w-5 h-5" /> },
     pos: { label: NAV_LABELS.pos, icon: <ShoppingBag className="w-5 h-5" /> },
+    tables: { label: NAV_LABELS.tables, icon: <LayoutGrid className="w-5 h-5" /> },
     kds: {
       label: NAV_LABELS.kds,
       icon: <Flame className="w-5 h-5" />,
@@ -94,7 +99,12 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     prep: { label: NAV_LABELS.prep, icon: <ClipboardCheck className="w-5 h-5" /> },
     handover: { label: NAV_LABELS.handover, icon: <ClipboardList className="w-5 h-5" /> },
     suppliers: { label: NAV_LABELS.suppliers, icon: <Truck className="w-5 h-5" /> },
-    attendance: { label: NAV_LABELS.attendance, icon: <Clock className="w-5 h-5" /> },
+    bookings: {
+      label: NAV_LABELS.bookings,
+      icon: <CalendarClock className="w-5 h-5" />,
+      badge: upcomingBookingsCount,
+      badgeColor: 'bg-[#2563eb]',
+    },
     waste: { label: NAV_LABELS.waste, icon: <Trash2 className="w-5 h-5" /> },
     reports: { label: NAV_LABELS.reports, icon: <BarChart3 className="w-5 h-5" /> },
     team: { label: NAV_LABELS.team, icon: <Users className="w-5 h-5" /> },
@@ -111,13 +121,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
   const items = simpleMode
     ? orderedItems.filter((i) =>
-        ['dashboard', 'pos', 'attendance', 'prep', 'handover', 'stock', 'settings'].includes(i.id)
+        ['dashboard', 'pos', 'bookings', 'prep', 'handover', 'stock', 'settings'].includes(i.id)
       )
     : orderedItems;
 
   const mobileTabIds: ActiveTab[] = simpleMode
-    ? ['dashboard', 'attendance', 'prep', 'stock', 'settings']
-    : ['dashboard', 'pos', 'kds', 'stock', 'settings'];
+    ? ['dashboard', 'bookings', 'prep', 'stock', 'settings']
+    : ['dashboard', 'pos', 'kds', 'bookings', 'settings'];
 
   const mobileTabs = mobileTabIds.map((id) => ({ id, ...itemMeta[id] }));
 
