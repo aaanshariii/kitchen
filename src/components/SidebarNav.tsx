@@ -11,17 +11,25 @@ import {
   Home,
   LogOut,
   Package,
+  Search,
   Settings,
+  ShoppingBag,
   Trash2,
+  Truck,
   Users,
 } from 'lucide-react';
-import type { ActiveTab, StaffProfile } from '../types/kitchen';
+import type { ActiveTab, BrandingConfig, NavPreferences, StaffProfile } from '../types/kitchen';
+import { sanitizeNavPrefs } from '../utils/kitchenLogic';
+import { ALL_NAV_TABS } from '../data/seedData';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarNavProps {
   activeTab: ActiveTab;
   onSelect: (tab: ActiveTab) => void;
   user: StaffProfile;
+  branding: BrandingConfig;
+  navPrefs: NavPreferences;
+  onOpenSearch: () => void;
   onLogout: () => void;
   pendingOrdersCount: number;
   lowStockCount: number;
@@ -35,73 +43,120 @@ const ROLE_LABELS: Record<StaffProfile['role'], string> = {
   owner: 'Admin / Owner',
 };
 
+export const NAV_LABELS: Record<ActiveTab, string> = {
+  dashboard: 'Beranda',
+  pos: 'Menu & Kasir',
+  kds: 'Order Masuk',
+  recipes: 'Resep & HPP',
+  stock: 'Stok Dapur',
+  prep: 'Prep List',
+  handover: 'Serah Terima',
+  suppliers: 'Supplier',
+  attendance: 'Absen Shift',
+  waste: 'Food Waste',
+  reports: 'Laporan Cuan',
+  team: 'Tim & Shift',
+  guide: 'Cara Pakai',
+  settings: 'Pengaturan',
+};
+
 export const SidebarNav: React.FC<SidebarNavProps> = ({
   activeTab,
   onSelect,
   user,
+  branding,
+  navPrefs,
+  onOpenSearch,
   onLogout,
   pendingOrdersCount,
   lowStockCount,
   simpleMode,
 }) => {
-  const allItems: {
-    id: ActiveTab;
-    label: string;
-    icon: React.ReactNode;
-    badge?: number;
-    badgeColor?: string;
-  }[] = [
-    { id: 'dashboard', label: 'Beranda', icon: <Home className="w-5 h-5" /> },
-    { id: 'attendance', label: 'Absen Shift', icon: <Clock className="w-5 h-5" /> },
-    { id: 'prep', label: 'Prep List', icon: <ClipboardCheck className="w-5 h-5" /> },
-    { id: 'handover', label: 'Serah Terima', icon: <ClipboardList className="w-5 h-5" /> },
-    {
-      id: 'stock',
-      label: 'Stok Dapur',
-      icon: <Package className="w-5 h-5" />,
-      badge: lowStockCount,
-      badgeColor: 'bg-[#f59e0b]',
-    },
-    {
-      id: 'kds',
-      label: 'Order Masuk',
+  const itemMeta: Record<
+    ActiveTab,
+    { label: string; icon: React.ReactNode; badge?: number; badgeColor?: string }
+  > = {
+    dashboard: { label: NAV_LABELS.dashboard, icon: <Home className="w-5 h-5" /> },
+    pos: { label: NAV_LABELS.pos, icon: <ShoppingBag className="w-5 h-5" /> },
+    kds: {
+      label: NAV_LABELS.kds,
       icon: <Flame className="w-5 h-5" />,
       badge: pendingOrdersCount,
       badgeColor: 'bg-[#e11d48]',
     },
-    { id: 'recipes', label: 'Resep & HPP', icon: <BookOpen className="w-5 h-5" /> },
-    { id: 'waste', label: 'Food Waste', icon: <Trash2 className="w-5 h-5" /> },
-    { id: 'reports', label: 'Laporan Cuan', icon: <BarChart3 className="w-5 h-5" /> },
-    { id: 'team', label: 'Tim & Shift', icon: <Users className="w-5 h-5" /> },
-    { id: 'guide', label: 'Cara Pakai', icon: <HelpCircle className="w-5 h-5" /> },
-    { id: 'settings', label: 'Pengaturan', icon: <Settings className="w-5 h-5" /> },
-  ];
+    recipes: { label: NAV_LABELS.recipes, icon: <BookOpen className="w-5 h-5" /> },
+    stock: {
+      label: NAV_LABELS.stock,
+      icon: <Package className="w-5 h-5" />,
+      badge: lowStockCount,
+      badgeColor: 'bg-[#f59e0b]',
+    },
+    prep: { label: NAV_LABELS.prep, icon: <ClipboardCheck className="w-5 h-5" /> },
+    handover: { label: NAV_LABELS.handover, icon: <ClipboardList className="w-5 h-5" /> },
+    suppliers: { label: NAV_LABELS.suppliers, icon: <Truck className="w-5 h-5" /> },
+    attendance: { label: NAV_LABELS.attendance, icon: <Clock className="w-5 h-5" /> },
+    waste: { label: NAV_LABELS.waste, icon: <Trash2 className="w-5 h-5" /> },
+    reports: { label: NAV_LABELS.reports, icon: <BarChart3 className="w-5 h-5" /> },
+    team: { label: NAV_LABELS.team, icon: <Users className="w-5 h-5" /> },
+    guide: { label: NAV_LABELS.guide, icon: <HelpCircle className="w-5 h-5" /> },
+    settings: { label: NAV_LABELS.settings, icon: <Settings className="w-5 h-5" /> },
+  };
+
+  const cleanPrefs = sanitizeNavPrefs(navPrefs, ALL_NAV_TABS);
+  const hiddenSet = new Set<ActiveTab>(cleanPrefs.hidden);
+
+  const orderedItems = cleanPrefs.order
+    .filter((id) => !hiddenSet.has(id))
+    .map((id) => ({ id, ...itemMeta[id] }));
 
   const items = simpleMode
-    ? allItems.filter((i) => ['dashboard', 'attendance', 'prep', 'handover', 'stock', 'settings'].includes(i.id))
-    : allItems;
+    ? orderedItems.filter((i) =>
+        ['dashboard', 'pos', 'attendance', 'prep', 'handover', 'stock', 'settings'].includes(i.id)
+      )
+    : orderedItems;
 
-  const mobileTabs = simpleMode
-    ? items.slice(0, 5)
-    : [
-        allItems[0], // Beranda
-        allItems[1], // Absen
-        allItems[5], // Order
-        allItems[4], // Stok
-        allItems[11], // Pengaturan
-      ];
+  const mobileTabIds: ActiveTab[] = simpleMode
+    ? ['dashboard', 'attendance', 'prep', 'stock', 'settings']
+    : ['dashboard', 'pos', 'kds', 'stock', 'settings'];
+
+  const mobileTabs = mobileTabIds.map((id) => ({ id, ...itemMeta[id] }));
 
   return (
     <>
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white/85 dark:bg-[#151026]/90 backdrop-blur-md border-r border-[#eae5f5] dark:border-[#2b2246] z-30 no-print">
-        <div className="px-6 py-5 border-b border-[#eae5f5] dark:border-[#2b2246] flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#5b2eff] to-[#8b5cf6] text-white flex items-center justify-center shrink-0 shadow-sm shadow-[#7c3aed]/25">
-            <ChefHat className="w-6 h-6" />
+        <div className="px-5 py-4 border-b border-[#eae5f5] dark:border-[#2b2246] flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl overflow-hidden bg-gradient-to-br from-[#5b2eff] to-[#8b5cf6] text-white flex items-center justify-center shrink-0 shadow-sm shadow-[#7c3aed]/25">
+            {branding.logoDataUrl ? (
+              <img
+                src={branding.logoDataUrl}
+                alt={branding.appName}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <ChefHat className="w-6 h-6" />
+            )}
           </div>
-          <span className="font-display text-xl font-extrabold tracking-tight text-[#1f1735] dark:text-[#f5f2ff] whitespace-nowrap">
-            Kitchen Helper
+          <span className="font-display text-lg font-extrabold tracking-tight text-[#1f1735] dark:text-[#f5f2ff] truncate">
+            {branding.appName}
           </span>
+        </div>
+
+        {/* Global Search Trigger */}
+        <div className="px-3 pt-3">
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            className="w-full min-h-[42px] px-3.5 rounded-2xl bg-[#f4f0ff] dark:bg-[#221b38] hover:bg-[#ebe3ff] dark:hover:bg-[#2a2146] border border-[#e3dbf5] dark:border-[#342a54] text-[#5e527a] dark:text-[#b9afd4] text-xs font-semibold flex items-center justify-between gap-2 transition"
+          >
+            <span className="flex items-center gap-2 truncate">
+              <Search className="w-4 h-4 text-[#5b2eff] dark:text-[#c4b5fd] shrink-0" />
+              <span className="truncate">Cari cepat...</span>
+            </span>
+            <kbd className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-white dark:bg-[#151026] border border-[#dfd7f2] dark:border-[#342a54] shrink-0">
+              Ctrl K
+            </kbd>
+          </button>
         </div>
 
         <nav aria-label="Menu Utama" className="flex-1 overflow-y-auto p-3 space-y-1">
@@ -112,7 +167,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelect(item.id)}
-                className={`w-full min-h-[44px] px-4 rounded-2xl flex items-center justify-between gap-2 text-sm sm:text-[15px] font-semibold transition whitespace-nowrap ${
+                className={`w-full min-h-[42px] px-4 rounded-2xl flex items-center justify-between gap-2 text-sm sm:text-[15px] font-semibold transition whitespace-nowrap ${
                   active
                     ? 'bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] text-white shadow-sm shadow-[#7c3aed]/20'
                     : 'text-[#4c3e6b] dark:text-[#c7bce0] hover:bg-[#f2edff] dark:hover:bg-[#231b3d] hover:text-[#1f1735] dark:hover:text-white'
@@ -181,11 +236,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
         aria-label="Navigasi Bawah"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/92 dark:bg-[#151026]/95 backdrop-blur-md border-t border-[#eae5f5] dark:border-[#2b2246] no-print pb-safe"
       >
-        <div
-          className={`grid items-center h-16 ${
-            mobileTabs.length === 4 ? 'grid-cols-4' : 'grid-cols-5'
-          }`}
-        >
+        <div className="grid grid-cols-5 items-center h-16">
           {mobileTabs.map((tab) => {
             const active = activeTab === tab.id;
             return (

@@ -28,26 +28,33 @@ import {
   formatRupiah,
 } from '../utils/kitchenLogic';
 import { canManageKitchen } from '../utils/pinAuth';
+import { ImagePickerField } from './ImagePickerField';
 
 interface RecipesViewProps {
   user: StaffProfile;
   recipes: Recipe[];
   stockItems: StockItem[];
+  menuCategories?: string[];
   onAddRecipe: (recipe: Recipe) => void;
   onUpdateRecipe: (recipe: Recipe) => void;
   onDeleteRecipe: (id: string) => void;
 }
 
-const CATEGORIES: RecipeCategory[] = ['Makanan Utama', 'Appetizer', 'Dessert', 'Minuman'];
+const DEFAULT_CATEGORIES: RecipeCategory[] = ['Makanan Utama', 'Appetizer', 'Dessert', 'Minuman'];
 
 export const RecipesView: React.FC<RecipesViewProps> = ({
   user,
   recipes,
   stockItems,
+  menuCategories = DEFAULT_CATEGORIES,
   onAddRecipe,
   onUpdateRecipe,
   onDeleteRecipe,
 }) => {
+  const categoryOptions = useMemo(
+    () => Array.from(new Set([...menuCategories, ...recipes.map((r) => r.category)])),
+    [menuCategories, recipes]
+  );
   const [category, setCategory] = useState<'Semua' | RecipeCategory>('Semua');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [portions, setPortions] = useState<number>(10);
@@ -60,11 +67,12 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
 
   // Recipe editor fields
   const [formName, setFormName] = useState('');
-  const [formCategory, setFormCategory] = useState<RecipeCategory>('Makanan Utama');
+  const [formCategory, setFormCategory] = useState<RecipeCategory>(menuCategories[0] || 'Makanan Utama');
   const [formBasePortions, setFormBasePortions] = useState('10');
   const [formPrepMinutes, setFormPrepMinutes] = useState('15');
   const [formPrice, setFormPrice] = useState('35000');
   const [formImageUrl, setFormImageUrl] = useState('');
+  const [formAvailable, setFormAvailable] = useState(true);
   const [formIngredients, setFormIngredients] = useState<RecipeIngredient[]>([]);
   const [formSteps, setFormSteps] = useState<RecipeStep[]>([]);
 
@@ -120,11 +128,12 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
     const firstStock = stockItems[0];
     setEditingId(null);
     setFormName('');
-    setFormCategory('Makanan Utama');
+    setFormCategory(menuCategories[0] || 'Makanan Utama');
     setFormBasePortions('10');
     setFormPrepMinutes('15');
     setFormPrice('35000');
     setFormImageUrl('');
+    setFormAvailable(true);
     setFormIngredients(
       firstStock
         ? [
@@ -149,6 +158,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
     setFormPrepMinutes(String(recipe.prepMinutes));
     setFormPrice(String(recipe.price));
     setFormImageUrl(recipe.imageUrl || '');
+    setFormAvailable(recipe.available !== false);
     setFormIngredients(recipe.ingredients.map((i) => ({ ...i })));
     setFormSteps(recipe.steps.map((s) => ({ ...s })));
     setShowEditor(true);
@@ -170,7 +180,6 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
           s.durationMinutes && s.durationMinutes > 0 ? Math.round(s.durationMinutes) : undefined,
       }));
 
-    const existing = editingId ? recipes.find((r) => r.id === editingId) : undefined;
     const payload: Recipe = {
       id: editingId || `rec-${Date.now()}`,
       name: cleanedName,
@@ -178,7 +187,8 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
       basePortions: Math.max(1, parseInt(formBasePortions, 10) || 1),
       prepMinutes: Math.max(1, parseInt(formPrepMinutes, 10) || 10),
       price: Math.max(0, parseInt(formPrice, 10) || 0),
-      imageUrl: formImageUrl.trim() || existing?.imageUrl || '',
+      available: formAvailable,
+      imageUrl: formImageUrl.trim() || undefined,
       ingredients: validIngredients,
       steps:
         validSteps.length > 0
@@ -310,7 +320,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
                 onChange={(e) => setFormCategory(e.target.value as RecipeCategory)}
                 className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
               >
-                {CATEGORIES.map((c) => (
+                {categoryOptions.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -370,21 +380,21 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
               />
             </div>
 
-            <div className="sm:col-span-2">
-              <label
-                htmlFor="rec-img"
-                className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
-              >
-                URL Foto Menu (Opsional)
-              </label>
-              <input
-                id="rec-img"
-                type="url"
-                value={formImageUrl}
-                onChange={(e) => setFormImageUrl(e.target.value)}
-                placeholder="https://..."
-                className="w-full min-h-[46px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-sm"
+            <div className="sm:col-span-2 space-y-3">
+              <ImagePickerField
+                label="Foto Menu (Upload Galeri / Kamera HP)"
+                value={formImageUrl || undefined}
+                onChange={(url) => setFormImageUrl(url || '')}
               />
+              <label className="flex items-center gap-2 text-sm font-semibold text-[#1f1735] dark:text-[#f5f2ff] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formAvailable}
+                  onChange={(e) => setFormAvailable(e.target.checked)}
+                  className="w-4 h-4 accent-[#5b2eff]"
+                />
+                <span>Menu tersedia (tampil aktif di Menu &amp; Kasir)</span>
+              </label>
             </div>
           </div>
 
@@ -985,7 +995,7 @@ export const RecipesView: React.FC<RecipesViewProps> = ({
       </div>
 
       <div className="flex flex-wrap gap-1.5 bg-[#f2ecff] dark:bg-[#221b38] p-1 rounded-2xl border border-[#e3dbf5] dark:border-[#342a54] w-fit">
-        {(['Semua', ...CATEGORIES] as const).map((cat) => (
+        {(['Semua', ...categoryOptions] as const).map((cat) => (
           <button
             key={cat}
             type="button"

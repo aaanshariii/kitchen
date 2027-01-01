@@ -1,20 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { AlertTriangle, ArrowLeft, BellRing, CheckCircle2, Menu, WifiOff, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BellRing, CheckCircle2, Menu, Search, WifiOff, X } from 'lucide-react';
 import { auth, googleProvider, isFirebaseReady, testConnection } from './lib/firebase';
 import type {
   ActiveTab,
   ActivityAction,
   ActivityLog,
   AttendanceRecord,
+  BrandingConfig,
   ChecklistPhase,
+  CustomCategories,
   ExpenseRecord,
   FoodWasteRecord,
   HandoverNote,
   KitchenAlertToast,
   KitchenConfig,
   KitchenOrder,
+  NavPreferences,
   PrepTask,
+  PurchaseLog,
   Recipe,
   RolePinMap,
   SalesHistoryPoint,
@@ -22,11 +26,18 @@ import type {
   StaffMember,
   StaffProfile,
   StockItem,
+  Supplier,
   UserRole,
   WaContact,
+  WaTemplates,
 } from './types/kitchen';
 import {
+  ALL_NAV_TABS,
   CHEF_AVATAR_URL,
+  DEFAULT_BRANDING,
+  DEFAULT_CUSTOM_CATEGORIES,
+  DEFAULT_NAV_PREFERENCES,
+  DEFAULT_WA_TEMPLATES,
   INITIAL_CONFIG,
   createSeedActivityLogs,
   createSeedAttendance,
@@ -36,26 +47,33 @@ import {
   createSeedHistory,
   createSeedOrders,
   createSeedPrepTasks,
+  createSeedPurchaseLogs,
   createSeedRecipes,
   createSeedStaffMembers,
   createSeedStock,
+  createSeedSuppliers,
   createSeedWaContacts,
   createSeedWaste,
   getTodayStr,
 } from './data/seedData';
 import {
+  calculatePosTotals,
   deductStockForOrder,
   getStockStatus,
   isOrderOverdue,
   normalizeIndonesianPhone,
+  renderWaTemplate,
+  sanitizeNavPrefs,
 } from './utils/kitchenLogic';
 import { canManageKitchen, createDefaultRolePins, createPinRecord } from './utils/pinAuth';
 import { playKitchenBell, speakIndonesian, unlockKitchenAudio } from './utils/sound';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
-import { SidebarNav } from './components/SidebarNav';
+import { NAV_LABELS, SidebarNav } from './components/SidebarNav';
 import { DashboardView } from './components/DashboardView';
+import { MenuPosView, type PosCheckoutPayload } from './components/MenuPosView';
+import { SuppliersView } from './components/SuppliersView';
 import { AttendanceView } from './components/AttendanceView';
 import { StockView } from './components/StockView';
 import { PrepListView } from './components/PrepListView';
@@ -68,6 +86,8 @@ import { HandoverView } from './components/HandoverView';
 import { GuideView } from './components/GuideView';
 import { SettingsView } from './components/SettingsView';
 import { WaShareModal } from './components/WaShareModal';
+import { ReceiptModal } from './components/ReceiptModal';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
 
 const STORAGE_KEY = 'kitchen_helper_state_v1';
 const USER_KEY = 'kitchen_helper_user_v1';
@@ -76,6 +96,7 @@ const THEME_KEY = 'kitchen_helper_theme_v1';
 
 const VALID_TABS: ReadonlySet<ActiveTab> = new Set<ActiveTab>([
   'dashboard',
+  'pos',
   'attendance',
   'prep',
   'stock',
@@ -85,6 +106,7 @@ const VALID_TABS: ReadonlySet<ActiveTab> = new Set<ActiveTab>([
   'reports',
   'team',
   'handover',
+  'suppliers',
   'guide',
   'settings',
 ]);
@@ -128,6 +150,12 @@ function readTabFromHash(): ActiveTab {
 
 interface PersistedState {
   config: KitchenConfig;
+  branding: BrandingConfig;
+  categories: CustomCategories;
+  navPrefs: NavPreferences;
+  waTemplates: WaTemplates;
+  suppliers: Supplier[];
+  purchaseLogs: PurchaseLog[];
   stockItems: StockItem[];
   recipes: Recipe[];
   orders: KitchenOrder[];
@@ -158,9 +186,77 @@ function mergeRolePins(candidate?: Partial<RolePinMap>): RolePinMap {
   };
 }
 
+function mergeCategories(candidate?: Partial<CustomCategories>): CustomCategories {
+  const clean = (arr: unknown, fallback: string[]) =>
+    Array.isArray(arr) && arr.length > 0
+      ? arr.map((x) => String(x).trim()).filter(Boolean)
+      : [...fallback];
+  return {
+    menu: clean(candidate?.menu, DEFAULT_CUSTOM_CATEGORIES.menu),
+    storage: clean(candidate?.storage, DEFAULT_CUSTOM_CATEGORIES.storage),
+    expense: clean(candidate?.expense, DEFAULT_CUSTOM_CATEGORIES.expense),
+  };
+}
+
+function mergeWaTemplates(candidate?: Partial<WaTemplates>): WaTemplates {
+  return {
+    shopping:
+      typeof candidate?.shopping === 'string' && candidate.shopping.trim()
+        ? candidate.shopping
+        : DEFAULT_WA_TEMPLATES.shopping,
+    report:
+      typeof candidate?.report === 'string' && candidate.report.trim()
+        ? candidate.report
+        : DEFAULT_WA_TEMPLATES.report,
+    handover:
+      typeof candidate?.handover === 'string' && candidate.handover.trim()
+        ? candidate.handover
+        : DEFAULT_WA_TEMPLATES.handover,
+    receipt:
+      typeof candidate?.receipt === 'string' && candidate.receipt.trim()
+        ? candidate.receipt
+        : DEFAULT_WA_TEMPLATES.receipt,
+    crew:
+      typeof candidate?.crew === 'string' && candidate.crew.trim()
+        ? candidate.crew
+        : DEFAULT_WA_TEMPLATES.crew,
+  };
+}
+
+function mergeBranding(candidate?: Partial<BrandingConfig>): BrandingConfig {
+  return {
+    appName:
+      typeof candidate?.appName === 'string' && candidate.appName.trim()
+        ? candidate.appName.trim()
+        : DEFAULT_BRANDING.appName,
+    slogan:
+      typeof candidate?.slogan === 'string' && candidate.slogan.trim()
+        ? candidate.slogan.trim()
+        : DEFAULT_BRANDING.slogan,
+    receiptFooter:
+      typeof candidate?.receiptFooter === 'string' && candidate.receiptFooter.trim()
+        ? candidate.receiptFooter.trim()
+        : DEFAULT_BRANDING.receiptFooter,
+    logoDataUrl:
+      typeof candidate?.logoDataUrl === 'string' && candidate.logoDataUrl.trim()
+        ? candidate.logoDataUrl.trim()
+        : undefined,
+  };
+}
+
 function createFreshState(): PersistedState {
   return {
     config: INITIAL_CONFIG,
+    branding: { ...DEFAULT_BRANDING },
+    categories: {
+      menu: [...DEFAULT_CUSTOM_CATEGORIES.menu],
+      storage: [...DEFAULT_CUSTOM_CATEGORIES.storage],
+      expense: [...DEFAULT_CUSTOM_CATEGORIES.expense],
+    },
+    navPrefs: sanitizeNavPrefs(DEFAULT_NAV_PREFERENCES, ALL_NAV_TABS),
+    waTemplates: { ...DEFAULT_WA_TEMPLATES },
+    suppliers: createSeedSuppliers(),
+    purchaseLogs: createSeedPurchaseLogs(),
     stockItems: createSeedStock(),
     recipes: createSeedRecipes(),
     orders: createSeedOrders(),
@@ -186,6 +282,16 @@ function loadInitialState(): PersistedState {
       if (parsed.stockItems && parsed.orders && parsed.prepTasks) {
         return {
           config: parsed.config || INITIAL_CONFIG,
+          branding: mergeBranding(parsed.branding),
+          categories: mergeCategories(parsed.categories),
+          navPrefs: sanitizeNavPrefs(parsed.navPrefs, ALL_NAV_TABS),
+          waTemplates: mergeWaTemplates(parsed.waTemplates),
+          suppliers: Array.isArray(parsed.suppliers)
+            ? parsed.suppliers
+            : createSeedSuppliers(),
+          purchaseLogs: Array.isArray(parsed.purchaseLogs)
+            ? parsed.purchaseLogs
+            : createSeedPurchaseLogs(),
           stockItems: parsed.stockItems,
           recipes:
             Array.isArray(parsed.recipes) && parsed.recipes.length > 0
@@ -283,6 +389,8 @@ function KitchenHelperApp() {
   const [toasts, setToasts] = useState<KitchenAlertToast[]>([]);
   const [data, setData] = useState<PersistedState>(() => loadInitialState());
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [receiptOrder, setReceiptOrder] = useState<KitchenOrder | null>(null);
   const [waModal, setWaModal] = useState<{
     open: boolean;
     title?: string;
@@ -396,6 +504,19 @@ function KitchenHelperApp() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileMenuOpen]);
+
+  // Global quick search shortcut (Ctrl+K / Cmd+K)
+  useEffect(() => {
+    if (!user) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [user]);
 
   // Subscribe to Firebase Auth changes safely without overriding logout, demo choice, or saved role
   useEffect(() => {
@@ -913,6 +1034,190 @@ function KitchenHelperApp() {
     }));
   };
 
+  // Menu & Kasir POS checkout (multi-item + discount + cash change + receipt)
+  const handlePosCheckout = (payload: PosCheckoutPayload) => {
+    if (payload.items.length === 0) return;
+    const totals = calculatePosTotals(
+      payload.items,
+      payload.discountAmount,
+      payload.paidAmount
+    );
+    const maxNum = data.orders.reduce((max, o) => {
+      const parsed = parseInt(o.orderCode.replace(/\D/g, ''), 10);
+      return Number.isFinite(parsed) && parsed > max ? parsed : max;
+    }, 43);
+    const orderNum = maxNum + 1;
+    const newOrder: KitchenOrder = {
+      id: `ord-${Date.now()}`,
+      orderCode: `#${String(orderNum).padStart(3, '0')}`,
+      tableNumber: payload.tableNumber.trim() || 'Takeaway',
+      customerName: payload.customerName.trim() || 'Tamu',
+      items: payload.items,
+      notes: payload.notes.trim(),
+      status: 'baru',
+      subtotalAmount: totals.subtotal,
+      discountAmount: totals.discount,
+      totalAmount: totals.total,
+      paymentMethod: payload.paymentMethod,
+      paidAmount: payload.paymentMethod === 'Tunai' ? Math.max(totals.total, payload.paidAmount) : totals.total,
+      changeAmount: payload.paymentMethod === 'Tunai' ? totals.change : 0,
+      createdAtMs: Date.now(),
+      stockDeducted: true,
+    };
+
+    const deduction = deductStockForOrder(data.stockItems, data.recipes, newOrder, todayStr);
+    const itemSummary = payload.items.map((it) => `${it.quantity}x ${it.name}`).join(', ');
+
+    commitData((prev) => ({
+      ...prev,
+      orders: [newOrder, ...prev.orders],
+      stockItems: deduction.updatedStock,
+      activityLogs: user
+        ? prependActivity(
+            prev.activityLogs,
+            makeActivityEntry(
+              user.name,
+              user.role,
+              'tambah',
+              'Kasir POS',
+              `Checkout ${newOrder.orderCode} (${newOrder.tableNumber}) - ${itemSummary} · ${payload.paymentMethod}.`
+            )
+          )
+        : prev.activityLogs,
+    }));
+
+    if (soundEnabled) {
+      playKitchenBell('new_order');
+      speakIndonesian(`Order kasir masuk, ${newOrder.tableNumber}`);
+    }
+
+    setReceiptOrder(newOrder);
+    pushToast(
+      'success',
+      `Order ${newOrder.orderCode} Masuk KDS!`,
+      deduction.deductedSummary.length > 0
+        ? `Stok otomatis terpotong: ${deduction.deductedSummary.slice(0, 2).join(', ')}`
+        : 'Struk digital siap dicetak atau dikirim ke WA.'
+    );
+    if (deduction.lowStockAlerts.length > 0) {
+      pushToast(
+        'warning',
+        'Peringatan Stok Menipis!',
+        `${deduction.lowStockAlerts.map((i) => i.name).join(', ')} hampir habis.`
+      );
+    }
+  };
+
+  const handleToggleRecipeAvailable = (recipeId: string) => {
+    if (!user || !canManageKitchen(user.role)) return;
+    const target = data.recipes.find((r) => r.id === recipeId);
+    if (!target) return;
+    const nextAvail = target.available === false;
+    commitData((prev) => ({
+      ...prev,
+      recipes: prev.recipes.map((r) =>
+        r.id === recipeId ? { ...r, available: nextAvail } : r
+      ),
+      activityLogs: prependActivity(
+        prev.activityLogs,
+        makeActivityEntry(
+          user.name,
+          user.role,
+          'edit',
+          'Menu & Kasir',
+          `Menandai "${target.name}" sebagai ${nextAvail ? 'Tersedia' : 'Habis (Sold Out)'}.`
+        )
+      ),
+    }));
+    pushToast(
+      nextAvail ? 'success' : 'warning',
+      nextAvail ? 'Menu Tersedia Lagi' : 'Menu Habis (Sold Out)',
+      target.name
+    );
+  };
+
+  const handleSaveRecipeQuick = (recipe: Recipe, isNew: boolean) => {
+    if (!user || !canManageKitchen(user.role)) return;
+    commitData((prev) => ({
+      ...prev,
+      recipes: isNew
+        ? [recipe, ...prev.recipes]
+        : prev.recipes.map((r) => (r.id === recipe.id ? recipe : r)),
+      activityLogs: prependActivity(
+        prev.activityLogs,
+        makeActivityEntry(
+          user.name,
+          user.role,
+          isNew ? 'tambah' : 'edit',
+          'Menu & Kasir',
+          `${isNew ? 'Menambah' : 'Mengedit'} menu "${recipe.name}".`
+        )
+      ),
+    }));
+    pushToast('success', isNew ? 'Menu Ditambahkan' : 'Menu Diupdate', recipe.name);
+  };
+
+  // Backup Export & Validated Restore
+  const handleExportBackup = () => {
+    if (!user || !canManageKitchen(user.role)) return;
+    const payload = {
+      app: 'kitchen-helper',
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      data,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kitchen-helper-backup-${todayStr}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    logActivity('edit', 'Backup', 'Mengekspor file backup JSON.');
+    pushToast('success', 'Backup Berhasil!', `File kitchen-helper-backup-${todayStr}.json terunduh.`);
+  };
+
+  const handleRestoreBackup = (dataObj: Record<string, unknown>, keepCurrentPins: boolean) => {
+    if (!user || !canManageKitchen(user.role)) return;
+    const raw = dataObj as Partial<PersistedState>;
+    const restored: PersistedState = {
+      config: raw.config || data.config,
+      branding: mergeBranding(raw.branding),
+      categories: mergeCategories(raw.categories),
+      navPrefs: sanitizeNavPrefs(raw.navPrefs, ALL_NAV_TABS),
+      waTemplates: mergeWaTemplates(raw.waTemplates),
+      suppliers: Array.isArray(raw.suppliers) ? raw.suppliers : data.suppliers,
+      purchaseLogs: Array.isArray(raw.purchaseLogs) ? raw.purchaseLogs : data.purchaseLogs,
+      stockItems: Array.isArray(raw.stockItems) ? raw.stockItems : data.stockItems,
+      recipes: Array.isArray(raw.recipes) ? raw.recipes : data.recipes,
+      orders: Array.isArray(raw.orders) ? raw.orders : data.orders,
+      prepTasks: Array.isArray(raw.prepTasks) ? raw.prepTasks : data.prepTasks,
+      attendance: Array.isArray(raw.attendance) ? raw.attendance : data.attendance,
+      wastes: Array.isArray(raw.wastes) ? raw.wastes : data.wastes,
+      expenses: Array.isArray(raw.expenses) ? raw.expenses : data.expenses,
+      salesHistory: Array.isArray(raw.salesHistory) ? raw.salesHistory : data.salesHistory,
+      staffMembers: Array.isArray(raw.staffMembers) ? raw.staffMembers : data.staffMembers,
+      waContacts: Array.isArray(raw.waContacts) ? raw.waContacts : data.waContacts,
+      checklists: Array.isArray(raw.checklists) ? raw.checklists : data.checklists,
+      handoverNotes: Array.isArray(raw.handoverNotes) ? raw.handoverNotes : data.handoverNotes,
+      activityLogs: prependActivity(
+        Array.isArray(raw.activityLogs) ? raw.activityLogs : data.activityLogs,
+        makeActivityEntry(
+          user.name,
+          user.role,
+          'reset',
+          'Backup',
+          `Memulihkan data dari file JSON${keepCurrentPins ? ' (PIN saat ini dipertahankan)' : ''}.`
+        )
+      ),
+      rolePins: keepCurrentPins ? data.rolePins : mergeRolePins(raw.rolePins),
+    };
+    setData(restored);
+    safeWriteStorage(STORAGE_KEY, JSON.stringify(restored));
+    channelRef.current?.postMessage({ type: 'STATE_UPDATE', payload: restored });
+    pushToast('success', 'Restore Selesai!', 'Semua data dapur berhasil dipulihkan dari file JSON.');
+  };
+
   const pendingOrdersCount = data.orders.filter(
     (o) => o.status === 'baru' || o.status === 'dimasak'
   ).length;
@@ -935,10 +1240,24 @@ function KitchenHelperApp() {
   }).length;
   const staffNames = useMemo(() => data.staffMembers.map((m) => m.name), [data.staffMembers]);
 
+  const sanitizedNav = useMemo(
+    () => sanitizeNavPrefs(data.navPrefs, ALL_NAV_TABS),
+    [data.navPrefs]
+  );
+
+  const visibleNavItems = useMemo(
+    () =>
+      sanitizedNav.order
+        .filter((id) => !sanitizedNav.hidden.includes(id))
+        .map((id) => ({ id, label: NAV_LABELS[id] })),
+    [sanitizedNav]
+  );
+
   if (!user) {
     return (
       <LoginScreen
         rolePins={data.rolePins}
+        branding={data.branding}
         onGoogleLogin={handleGoogleLogin}
         onCancelGoogleLogin={handleCancelGoogleLogin}
         onDismissAuthError={() => setAuthError(null)}
@@ -955,6 +1274,9 @@ function KitchenHelperApp() {
         activeTab={activeTab}
         onSelect={navigateToTab}
         user={user}
+        branding={data.branding}
+        navPrefs={sanitizedNav}
+        onOpenSearch={() => setSearchOpen(true)}
         onLogout={handleLogout}
         pendingOrdersCount={pendingOrdersCount}
         lowStockCount={lowStockCount + expiringCount}
@@ -966,26 +1288,41 @@ function KitchenHelperApp() {
         <button
           type="button"
           onClick={() => navigateToTab('dashboard')}
-          className="font-display text-lg font-extrabold text-[#1f1735] dark:text-[#f5f2ff] whitespace-nowrap"
+          className="font-display text-lg font-extrabold text-[#1f1735] dark:text-[#f5f2ff] flex items-center gap-2 min-w-0"
         >
-          Kitchen Helper
+          {data.branding.logoDataUrl && (
+            <img
+              src={data.branding.logoDataUrl}
+              alt=""
+              className="w-7 h-7 rounded-lg object-cover shrink-0 border border-[#e3dbf5] dark:border-[#342a54]"
+            />
+          )}
+          <span className="truncate">{data.branding.appName}</span>
         </button>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {unacceptedOrders.length > 0 && (
             <button
               type="button"
               onClick={() => navigateToTab('kds')}
-              className="min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-[#e11d48] to-[#f43f5e] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
+              className="min-h-[36px] px-2.5 rounded-xl bg-gradient-to-r from-[#e11d48] to-[#f43f5e] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
             >
-              <BellRing className="w-4 h-4" />
+              <BellRing className="w-3.5 h-3.5" />
               {unacceptedOrders.length} Baru
             </button>
           )}
           <button
             type="button"
+            aria-label="Cari cepat"
+            onClick={() => setSearchOpen(true)}
+            className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#3b3054] dark:text-[#d5cdee] hover:bg-[#f2edff] dark:hover:bg-[#231b3d]"
+          >
+            <Search className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
             aria-label="Menu lainnya"
             onClick={() => setMobileMenuOpen(true)}
-            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[#3b3054] dark:text-[#d5cdee] hover:bg-[#f2edff] dark:hover:bg-[#231b3d]"
+            className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#3b3054] dark:text-[#d5cdee] hover:bg-[#f2edff] dark:hover:bg-[#231b3d]"
           >
             <Menu className="w-6 h-6" />
           </button>
@@ -1002,8 +1339,8 @@ function KitchenHelperApp() {
           <div className="relative ml-auto w-72 max-w-[85vw] bg-white dark:bg-[#181329] h-full p-5 flex flex-col justify-between shadow-xl border-l border-[#eae5f5] dark:border-[#2b2246]">
             <div className="space-y-4 overflow-y-auto">
               <div className="flex items-center justify-between">
-                <span className="font-display text-xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff]">
-                  Semua Menu
+                <span className="font-display text-xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff] truncate">
+                  {data.branding.appName}
                 </span>
                 <button
                   type="button"
@@ -1015,33 +1352,18 @@ function KitchenHelperApp() {
                 </button>
               </div>
               <div className="space-y-1.5">
-                {(
-                  [
-                    ['dashboard', 'Beranda'],
-                    ['attendance', 'Absen Shift'],
-                    ['prep', 'Prep List Harian'],
-                    ['handover', 'Serah Terima & Checklist'],
-                    ['stock', 'Stok Dapur & Expired'],
-                    ['kds', 'Order Masuk (KDS)'],
-                    ['recipes', 'Resep, SOP & HPP'],
-                    ['waste', 'Food Waste / Buangan'],
-                    ['reports', 'Laporan Cuan Owner'],
-                    ['team', 'Tim & Jadwal Shift'],
-                    ['guide', 'Cara Pakai (3 Step)'],
-                    ['settings', 'Pengaturan, PIN & WA'],
-                  ] as const
-                ).map(([id, label]) => (
+                {visibleNavItems.map((item) => (
                   <button
-                    key={id}
+                    key={item.id}
                     type="button"
-                    onClick={() => navigateToTab(id)}
+                    onClick={() => navigateToTab(item.id)}
                     className={`w-full min-h-[44px] px-4 rounded-2xl text-left font-bold text-sm transition ${
-                      activeTab === id
+                      activeTab === item.id
                         ? 'bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] text-white'
                         : 'text-[#3b3054] dark:text-[#d5cdee] hover:bg-[#f2edff] dark:hover:bg-[#231b3d]'
                     }`}
                   >
-                    {label}
+                    {item.label}
                   </button>
                 ))}
               </div>
@@ -1099,6 +1421,7 @@ function KitchenHelperApp() {
           <DashboardView
             user={user}
             config={data.config}
+            branding={data.branding}
             pendingOrdersCount={pendingOrdersCount}
             overdueOrdersCount={overdueOrdersCount}
             lowStockCount={lowStockCount}
@@ -1110,6 +1433,39 @@ function KitchenHelperApp() {
             onToggleSound={() => setSoundEnabled((v) => !v)}
             onNavigate={navigateToTab}
             onOpenWaShare={(msg, phone) => openWaShare(msg, phone, 'Kirim Update via WhatsApp')}
+          />
+        )}
+
+        {activeTab === 'pos' && (
+          <MenuPosView
+            user={user}
+            recipes={data.recipes}
+            menuCategories={data.categories.menu}
+            recentOrders={data.orders.slice(0, 8)}
+            onCheckout={handlePosCheckout}
+            onToggleAvailable={handleToggleRecipeAvailable}
+            onSaveRecipeQuick={handleSaveRecipeQuick}
+            onDeleteRecipe={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              const target = data.recipes.find((r) => r.id === id);
+              commitData((prev) => ({
+                ...prev,
+                recipes: prev.recipes.filter((r) => r.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Menu & Kasir',
+                    `Menghapus menu "${target?.name || id}".`
+                  )
+                ),
+              }));
+              pushToast('info', 'Menu Dihapus', 'Menu telah dihapus dari katalog & resep.');
+            }}
+            onViewReceipt={(order) => setReceiptOrder(order)}
+            onGoRecipes={() => navigateToTab('recipes')}
           />
         )}
 
@@ -1275,6 +1631,50 @@ function KitchenHelperApp() {
               }));
               pushToast('info', 'Misi Dihapus', 'Tugas prep telah dihapus.');
             }}
+            onBulkSetCompleted={(ids, completed) => {
+              if (ids.length === 0) return;
+              const idSet = new Set(ids);
+              commitData((prev) => ({
+                ...prev,
+                prepTasks: prev.prepTasks.map((t) =>
+                  idSet.has(t.id) ? { ...t, completed } : t
+                ),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'ceklis',
+                    'Prep List',
+                    `${completed ? 'Menyelesaikan' : 'Membuka kembali'} ${ids.length} misi sekaligus.`
+                  )
+                ),
+              }));
+              pushToast(
+                'success',
+                completed ? 'Misi Ditandai Kelar!' : 'Misi Dibuka Lagi',
+                `${ids.length} misi prep diperbarui sekaligus.`
+              );
+            }}
+            onBulkDeleteTasks={(ids) => {
+              if (!canManageKitchen(user.role) || ids.length === 0) return;
+              const idSet = new Set(ids);
+              commitData((prev) => ({
+                ...prev,
+                prepTasks: prev.prepTasks.filter((t) => !idSet.has(t.id)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Prep List',
+                    `Menghapus massal ${ids.length} misi prep.`
+                  )
+                ),
+              }));
+              pushToast('info', 'Hapus Massal Sukses', `${ids.length} misi prep dihapus.`);
+            }}
           />
         )}
 
@@ -1282,8 +1682,20 @@ function KitchenHelperApp() {
           <StockView
             user={user}
             items={data.stockItems}
+            storageCategories={data.categories.storage}
             headChefPhone={data.config.headChefPhone}
-            onOpenWaShare={openWaShare}
+            onOpenWaShare={(msg, phone, title) => {
+              const finalMsg =
+                data.waTemplates.shopping !== DEFAULT_WA_TEMPLATES.shopping
+                  ? renderWaTemplate(data.waTemplates.shopping, {
+                      nama_resto: data.branding.appName,
+                      tanggal: todayStr,
+                      isi: msg,
+                      nama_user: user.name,
+                    })
+                  : msg;
+              openWaShare(finalMsg, phone, title);
+            }}
             onAddItem={(item) => {
               commitData((prev) => ({
                 ...prev,
@@ -1352,6 +1764,56 @@ function KitchenHelperApp() {
                 ),
               }))
             }
+            onBulkAdjustQty={(ids, delta) => {
+              if (ids.length === 0) return;
+              const idSet = new Set(ids);
+              commitData((prev) => ({
+                ...prev,
+                stockItems: prev.stockItems.map((s) =>
+                  idSet.has(s.id)
+                    ? {
+                        ...s,
+                        quantity: Math.max(0, Math.round((s.quantity + delta) * 100) / 100),
+                        updatedAt: todayStr,
+                      }
+                    : s
+                ),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Stok Dapur',
+                    `Restock massal ${ids.length} bahan (${delta > 0 ? `+${delta}` : delta}).`
+                  )
+                ),
+              }));
+              pushToast(
+                'success',
+                'Restock Massal Berhasil',
+                `${ids.length} bahan ditambah ${delta > 0 ? `+${delta}` : delta}.`
+              );
+            }}
+            onBulkDeleteItems={(ids) => {
+              if (!canManageKitchen(user.role) || ids.length === 0) return;
+              const idSet = new Set(ids);
+              commitData((prev) => ({
+                ...prev,
+                stockItems: prev.stockItems.filter((s) => !idSet.has(s.id)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Stok Dapur',
+                    `Menghapus massal ${ids.length} bahan stok.`
+                  )
+                ),
+              }));
+              pushToast('info', 'Hapus Massal Sukses', `${ids.length} bahan dihapus dari stok.`);
+            }}
           />
         )}
 
@@ -1360,6 +1822,7 @@ function KitchenHelperApp() {
             user={user}
             recipes={data.recipes}
             stockItems={data.stockItems}
+            menuCategories={data.categories.menu}
             onAddRecipe={(recipe) => {
               if (!canManageKitchen(user.role)) return;
               commitData((prev) => ({
@@ -1533,6 +1996,25 @@ function KitchenHelperApp() {
               }));
               pushToast('info', 'Log Waste Dihapus', 'Catatan food waste telah dihapus.');
             }}
+            onBulkDeleteWastes={(ids) => {
+              if (!canManageKitchen(user.role) || ids.length === 0) return;
+              const idSet = new Set(ids);
+              commitData((prev) => ({
+                ...prev,
+                wastes: prev.wastes.filter((w) => !idSet.has(w.id)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Food Waste',
+                    `Menghapus massal ${ids.length} log waste.`
+                  )
+                ),
+              }));
+              pushToast('info', 'Hapus Massal Sukses', `${ids.length} log waste dihapus.`);
+            }}
           />
         )}
 
@@ -1546,7 +2028,29 @@ function KitchenHelperApp() {
             expenses={data.expenses}
             salesHistory={data.salesHistory}
             headChefPhone={data.config.headChefPhone}
+            expenseCategories={data.categories.expense}
+            waTemplateReport={data.waTemplates.report}
+            brandingName={data.branding.appName}
             onOpenWaShare={openWaShare}
+            onBulkDeleteExpenses={(ids) => {
+              if (!canManageKitchen(user.role) || ids.length === 0) return;
+              const idSet = new Set(ids);
+              commitData((prev) => ({
+                ...prev,
+                expenses: prev.expenses.filter((e) => !idSet.has(e.id)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Laporan',
+                    `Menghapus massal ${ids.length} log pengeluaran.`
+                  )
+                ),
+              }));
+              pushToast('info', 'Hapus Massal Sukses', `${ids.length} pengeluaran dihapus.`);
+            }}
             onAddExpense={(rec) => {
               commitData((prev) => ({
                 ...prev,
@@ -1691,7 +2195,22 @@ function KitchenHelperApp() {
               }));
               pushToast('info', 'Kru Dihapus', 'Anggota tim sudah dihapus.');
             }}
-            onOpenWa={(phone, msg) => openWaShare(msg, phone, 'Chat Kru via WhatsApp')}
+            onOpenWa={(phone, msg) => {
+              const target = data.staffMembers.find(
+                (m) => normalizeIndonesianPhone(m.phone) === normalizeIndonesianPhone(phone)
+              );
+              const finalMsg =
+                data.waTemplates.crew !== DEFAULT_WA_TEMPLATES.crew
+                  ? renderWaTemplate(data.waTemplates.crew, {
+                      nama_kru: target?.name || 'Tim',
+                      nama_resto: data.branding.appName,
+                      tanggal: todayStr,
+                      isi: msg,
+                      nama_user: user.name,
+                    })
+                  : msg;
+              openWaShare(finalMsg, phone, 'Chat Kru via WhatsApp');
+            }}
           />
         )}
 
@@ -1847,7 +2366,203 @@ function KitchenHelperApp() {
               }));
               pushToast('info', 'Checklist Direset', `Semua item ${phase} dapur siap dicentang ulang.`);
             }}
-            onShareWa={(msg) => openWaShare(msg, data.config.headChefPhone, 'Kirim Serah Terima Shift')}
+            onCheckAllChecklists={(phase: ChecklistPhase) => {
+              const now = new Date();
+              const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
+                now.getMinutes()
+              ).padStart(2, '0')}`;
+              commitData((prev) => ({
+                ...prev,
+                checklists: prev.checklists.map((c) =>
+                  c.phase === phase
+                    ? { ...c, checked: true, checkedBy: user.name, checkedAt: hhmm }
+                    : c
+                ),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'ceklis',
+                    phase === 'buka' ? 'Checklist Buka' : 'Checklist Tutup',
+                    `Mencentang semua item checklist ${phase} dapur sekaligus.`
+                  )
+                ),
+              }));
+              pushToast('success', 'Checklist Lengkap!', `Semua poin ${phase} dapur udah tercentang.`);
+            }}
+            onShareWa={(msg) => {
+              const finalMsg =
+                data.waTemplates.handover !== DEFAULT_WA_TEMPLATES.handover
+                  ? renderWaTemplate(data.waTemplates.handover, {
+                      nama_resto: data.branding.appName,
+                      tanggal: todayStr,
+                      shift: 'Handover',
+                      isi: msg,
+                      nama_user: user.name,
+                    })
+                  : msg;
+              openWaShare(finalMsg, data.config.headChefPhone, 'Kirim Serah Terima Shift');
+            }}
+          />
+        )}
+
+        {activeTab === 'suppliers' && (
+          <SuppliersView
+            user={user}
+            suppliers={data.suppliers}
+            purchaseLogs={data.purchaseLogs}
+            stockItems={data.stockItems}
+            onAddSupplier={(supplier) => {
+              if (!canManageKitchen(user.role)) return;
+              const created: Supplier = {
+                ...supplier,
+                id: `sup-${Date.now()}`,
+                phone: normalizeIndonesianPhone(supplier.phone),
+              };
+              commitData((prev) => ({
+                ...prev,
+                suppliers: [created, ...prev.suppliers],
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'tambah',
+                    'Supplier',
+                    `Menambah supplier "${created.name}".`
+                  )
+                ),
+              }));
+              pushToast('success', 'Supplier Disimpan', `${created.name} masuk database supplier.`);
+            }}
+            onUpdateSupplier={(supplier) => {
+              if (!canManageKitchen(user.role)) return;
+              const updated: Supplier = {
+                ...supplier,
+                phone: normalizeIndonesianPhone(supplier.phone),
+              };
+              commitData((prev) => ({
+                ...prev,
+                suppliers: prev.suppliers.map((s) => (s.id === updated.id ? updated : s)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Supplier',
+                    `Memperbarui supplier "${updated.name}".`
+                  )
+                ),
+              }));
+              pushToast('success', 'Supplier Diupdate', updated.name);
+            }}
+            onDeleteSupplier={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              const target = data.suppliers.find((s) => s.id === id);
+              commitData((prev) => ({
+                ...prev,
+                suppliers: prev.suppliers.filter((s) => s.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Supplier',
+                    `Menghapus supplier "${target?.name || id}".`
+                  )
+                ),
+              }));
+              pushToast('info', 'Supplier Dihapus', 'Kontak supplier sudah dihapus.');
+            }}
+            onAddPurchase={(purchase, autoRestock, autoExpense) => {
+              if (!canManageKitchen(user.role)) return;
+              const created: PurchaseLog = {
+                ...purchase,
+                id: `buy-${Date.now()}`,
+                autoRestocked: Boolean(autoRestock && purchase.stockItemId),
+                autoExpensed: Boolean(autoExpense),
+              };
+              commitData((prev) => {
+                let nextStock = prev.stockItems;
+                if (autoRestock && created.stockItemId) {
+                  nextStock = prev.stockItems.map((s) =>
+                    s.id === created.stockItemId
+                      ? {
+                          ...s,
+                          quantity: Math.round((s.quantity + created.quantity) * 100) / 100,
+                          updatedAt: created.date || todayStr,
+                        }
+                      : s
+                  );
+                }
+                let nextExpenses = prev.expenses;
+                if (autoExpense) {
+                  const expRec: ExpenseRecord = {
+                    id: `exp-buy-${Date.now()}`,
+                    title: `Belanja: ${created.itemName} (${created.supplierName})`,
+                    category: prev.categories.expense[0] || 'Bahan Baku',
+                    amount: created.totalCost,
+                    date: created.date || todayStr,
+                    note: created.note || `${created.quantity} ${created.unit}`,
+                  };
+                  nextExpenses = [expRec, ...prev.expenses];
+                }
+                return {
+                  ...prev,
+                  purchaseLogs: [created, ...prev.purchaseLogs],
+                  stockItems: nextStock,
+                  expenses: nextExpenses,
+                  activityLogs: prependActivity(
+                    prev.activityLogs,
+                    makeActivityEntry(
+                      user.name,
+                      user.role,
+                      'tambah',
+                      'Belanja',
+                      `Mencatat belanja ${created.quantity} ${created.unit} ${created.itemName} dari ${created.supplierName}.`
+                    )
+                  ),
+                };
+              });
+              pushToast(
+                'success',
+                'Belanja Tercatat!',
+                `${created.itemName}${autoRestock && created.stockItemId ? ' · stok auto tambah' : ''}${autoExpense ? ' · masuk laporan pengeluaran' : ''}.`
+              );
+            }}
+            onDeletePurchase={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                purchaseLogs: prev.purchaseLogs.filter((p) => p.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Belanja',
+                    'Menghapus riwayat belanja supplier.'
+                  )
+                ),
+              }));
+              pushToast('info', 'Riwayat Dihapus', 'Catatan belanja sudah dihapus.');
+            }}
+            onOpenWaShare={(msg, phone, title) => {
+              const finalMsg =
+                data.waTemplates.shopping !== DEFAULT_WA_TEMPLATES.shopping
+                  ? renderWaTemplate(data.waTemplates.shopping, {
+                      nama_resto: data.branding.appName,
+                      tanggal: todayStr,
+                      isi: msg,
+                      nama_user: user.name,
+                    })
+                  : msg;
+              openWaShare(finalMsg, phone, title);
+            }}
           />
         )}
 
@@ -1863,6 +2578,10 @@ function KitchenHelperApp() {
           <SettingsView
             user={user}
             config={data.config}
+            branding={data.branding}
+            categories={data.categories}
+            navPrefs={sanitizedNav}
+            waTemplates={data.waTemplates}
             rolePins={data.rolePins}
             waContacts={data.waContacts}
             activityLogs={data.activityLogs}
@@ -1891,6 +2610,67 @@ function KitchenHelperApp() {
                 ),
               }));
             }}
+            onUpdateBranding={(next) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                branding: next,
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Studio Branding',
+                    `Mengubah branding resto menjadi "${next.appName}".`
+                  )
+                ),
+              }));
+            }}
+            onUpdateCategories={(next) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                categories: next,
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Kategori',
+                    'Memperbarui daftar kategori custom.'
+                  )
+                ),
+              }));
+            }}
+            onUpdateNavPrefs={(next) => {
+              if (!canManageKitchen(user.role)) return;
+              const safe = sanitizeNavPrefs(next, ALL_NAV_TABS);
+              commitData((prev) => ({
+                ...prev,
+                navPrefs: safe,
+              }));
+            }}
+            onUpdateWaTemplates={(next) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                waTemplates: next,
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Template WA',
+                    'Memperbarui template pesan WhatsApp otomatis.'
+                  )
+                ),
+              }));
+            }}
+            onExportBackup={handleExportBackup}
+            onRestoreBackup={handleRestoreBackup}
             onAddWaContact={handleAddWaContact}
             onUpdateWaContact={handleUpdateWaContact}
             onDeleteWaContact={handleDeleteWaContact}
@@ -1917,6 +2697,35 @@ function KitchenHelperApp() {
           />
         )}
       </main>
+
+      {/* Global Quick Search Modal (Ctrl+K) */}
+      <GlobalSearchModal
+        open={searchOpen}
+        recipes={data.recipes}
+        stockItems={data.stockItems}
+        orders={data.orders}
+        prepTasks={data.prepTasks}
+        staffMembers={data.staffMembers}
+        suppliers={data.suppliers}
+        navItems={visibleNavItems}
+        onSelectTab={(tab) => {
+          navigateToTab(tab);
+          setSearchOpen(false);
+        }}
+        onClose={() => setSearchOpen(false)}
+      />
+
+      {/* Digital POS Receipt Modal */}
+      <ReceiptModal
+        open={Boolean(receiptOrder)}
+        order={receiptOrder}
+        branding={data.branding}
+        receiptTemplate={data.waTemplates.receipt}
+        onShareWa={(message) => {
+          openWaShare(message, data.config.headChefPhone, 'Kirim Struk Digital ke WhatsApp');
+        }}
+        onClose={() => setReceiptOrder(null)}
+      />
 
       {/* Shared Multi-Contact WhatsApp Share Modal */}
       <WaShareModal

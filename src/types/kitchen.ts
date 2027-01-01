@@ -10,7 +10,7 @@ export interface StaffProfile {
 }
 
 export type StockUnit = 'Kg' | 'Gram' | 'Liter' | 'Ml' | 'Pcs' | 'Ikat' | 'Pack';
-export type StorageLocation = 'Freezer' | 'Chiller' | 'Dry Store';
+export type StorageLocation = string;
 export type StockHealthStatus = 'aman' | 'menipis' | 'habis' | 'mau_expired' | 'expired';
 
 export interface StockItem {
@@ -26,7 +26,7 @@ export interface StockItem {
   updatedAt: string;
 }
 
-export type RecipeCategory = 'Makanan Utama' | 'Appetizer' | 'Dessert' | 'Minuman';
+export type RecipeCategory = string;
 
 export interface RecipeIngredient {
   stockItemId: string;
@@ -49,12 +49,14 @@ export interface Recipe {
   basePortions: number;
   prepMinutes: number;
   price: number;
+  available?: boolean; // default true; false = Sold Out / Habis
   imageUrl?: string;
   ingredients: RecipeIngredient[];
   steps: RecipeStep[];
 }
 
 export type OrderStatus = 'baru' | 'dimasak' | 'selesai' | 'diantar';
+export type PaymentMethod = 'Tunai' | 'QRIS' | 'Transfer' | 'Belum Bayar';
 
 export interface OrderItem {
   recipeId: string;
@@ -72,6 +74,11 @@ export interface KitchenOrder {
   notes: string;
   status: OrderStatus;
   totalAmount: number;
+  subtotalAmount?: number;
+  discountAmount?: number;
+  paymentMethod?: PaymentMethod;
+  paidAmount?: number;
+  changeAmount?: number;
   createdAtMs: number;
   acceptedAtMs?: number;
   completedAtMs?: number;
@@ -119,7 +126,7 @@ export interface FoodWasteRecord {
   photoDataUrl?: string;
 }
 
-export type ExpenseCategory = 'Bahan Baku' | 'Gas & Listrik' | 'Kemasan' | 'Lainnya';
+export type ExpenseCategory = string;
 
 export interface ExpenseRecord {
   id: string;
@@ -138,6 +145,53 @@ export interface KitchenConfig {
   headChefPhone: string;
   shiftStart: string; // HH:MM
   shiftEnd: string; // HH:MM
+}
+
+export interface BrandingConfig {
+  appName: string;
+  slogan: string;
+  logoDataUrl?: string;
+  receiptFooter?: string;
+}
+
+export interface CustomCategories {
+  menu: string[];
+  storage: string[];
+  expense: string[];
+}
+
+export interface NavPreferences {
+  order: ActiveTab[];
+  hidden: ActiveTab[];
+}
+
+export type WaTemplateKey = 'shopping' | 'report' | 'handover' | 'receipt' | 'crew';
+
+export type WaTemplates = Record<WaTemplateKey, string>;
+
+export interface Supplier {
+  id: string;
+  name: string;
+  category: string;
+  phone: string; // normalized 628...
+  address?: string;
+  note?: string;
+  favorite?: boolean;
+}
+
+export interface PurchaseLog {
+  id: string;
+  date: string; // YYYY-MM-DD
+  supplierId: string;
+  supplierName: string;
+  itemName: string;
+  stockItemId?: string;
+  quantity: number;
+  unit: StockUnit;
+  totalCost: number;
+  note?: string;
+  autoRestocked?: boolean;
+  autoExpensed?: boolean;
 }
 
 export type ShiftLabel = 'Pagi' | 'Sore' | 'Malam' | 'Libur';
@@ -219,10 +273,12 @@ export type RolePinMap = Record<UserRole, RolePinRecord>;
 
 export type ActiveTab =
   | 'dashboard'
+  | 'pos'
   | 'kds'
   | 'stock'
   | 'prep'
   | 'recipes'
+  | 'suppliers'
   | 'attendance'
   | 'waste'
   | 'reports'

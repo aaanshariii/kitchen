@@ -10,12 +10,13 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import type { RolePinMap, StaffProfile, UserRole } from '../types/kitchen';
-import { CHEF_AVATAR_URL } from '../data/seedData';
+import type { BrandingConfig, RolePinMap, StaffProfile, UserRole } from '../types/kitchen';
+import { CHEF_AVATAR_URL, DEFAULT_BRANDING } from '../data/seedData';
 import { PinGateModal } from './PinGateModal';
 
 interface LoginScreenProps {
   rolePins: RolePinMap;
+  branding?: BrandingConfig;
   onGoogleLogin: () => Promise<void>;
   onCancelGoogleLogin: () => void;
   onDismissAuthError: () => void;
@@ -72,6 +73,7 @@ const ROLE_CARDS: {
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   rolePins,
+  branding = DEFAULT_BRANDING,
   onGoogleLogin,
   onCancelGoogleLogin,
   onDismissAuthError,
@@ -131,19 +133,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <div className="lg:w-[46%] bg-gradient-to-br from-[#ede4ff] via-[#e2eeff] to-[#dcf8ee] dark:from-[#1f1538] dark:via-[#191d3b] dark:to-[#102c2c] text-[#22163b] dark:text-[#f5f2ff] p-8 lg:p-14 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-[#e4dcf5] dark:border-[#2b2246]">
         <div>
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#5b2eff] to-[#8b5cf6] text-white flex items-center justify-center shadow-md shadow-[#7c3aed]/25">
-              <ChefHat className="w-7 h-7" />
+            <div className="w-12 h-12 rounded-2xl overflow-hidden bg-gradient-to-br from-[#5b2eff] to-[#8b5cf6] text-white flex items-center justify-center shadow-md shadow-[#7c3aed]/25 shrink-0">
+              {branding.logoDataUrl ? (
+                <img
+                  src={branding.logoDataUrl}
+                  alt={branding.appName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <ChefHat className="w-7 h-7" />
+              )}
             </div>
             <span className="font-display text-2xl font-extrabold tracking-tight">
-              Kitchen Helper
+              {branding.appName}
             </span>
           </div>
 
           <h1 className="mt-10 text-3xl sm:text-4xl lg:text-5xl font-extrabold leading-[1.1] tracking-tight [text-wrap:balance]">
-            Dapur anti chaos, vibes tetap slay.
+            {branding.slogan}
           </h1>
           <p className="mt-5 text-base sm:text-lg text-[#4c3e6b] dark:text-[#c9bfe2] max-w-lg leading-relaxed">
-            Dilengkapi kunci PIN per peran biar aman, edit penuh buat Owner & Head Chef, kirim WA multi-kontak auto-format, sampai kalkulator HPP resep.
+            Katalog menu &amp; kasir POS, kunci PIN per peran, edit bebas buat Owner &amp; Head Chef, WA multi-kontak auto-format, sampai kalkulator HPP resep.
           </p>
         </div>
 

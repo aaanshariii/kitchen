@@ -33,6 +33,7 @@ interface HandoverViewProps {
   onUpdateChecklist: (item: ShiftChecklistItem) => void;
   onDeleteChecklist: (id: string) => void;
   onResetChecklists: (phase: ChecklistPhase) => void;
+  onCheckAllChecklists?: (phase: ChecklistPhase) => void;
   onShareWa: (message: string) => void;
 }
 
@@ -54,6 +55,7 @@ export const HandoverView: React.FC<HandoverViewProps> = ({
   onUpdateChecklist,
   onDeleteChecklist,
   onResetChecklists,
+  onCheckAllChecklists,
   onShareWa,
 }) => {
   const canEdit = canManageKitchen(user.role);
@@ -196,16 +198,28 @@ export const HandoverView: React.FC<HandoverViewProps> = ({
                 Tutup Dapur
               </button>
             </div>
-            {canEdit && (
-              <button
-                type="button"
-                onClick={() => onResetChecklists(phase)}
-                className="min-h-[38px] px-3 rounded-xl bg-[#ffe8dc] dark:bg-[#3d2116] text-[#9a3412] dark:text-[#fdba74] text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Reset Harian
-              </button>
-            )}
+            <div className="flex flex-wrap gap-1.5">
+              {onCheckAllChecklists && (
+                <button
+                  type="button"
+                  onClick={() => onCheckAllChecklists(phase)}
+                  className="min-h-[38px] px-3 rounded-xl bg-[#ddf8ee] dark:bg-[#0e352b] text-[#047857] dark:text-[#6ee7b7] text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Centang Semua
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => onResetChecklists(phase)}
+                  className="min-h-[38px] px-3 rounded-xl bg-[#ffe8dc] dark:bg-[#3d2116] text-[#9a3412] dark:text-[#fdba74] text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset Harian
+                </button>
+              )}
+            </div>
           </div>
 
           <div>

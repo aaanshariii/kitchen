@@ -26,21 +26,30 @@ import {
 } from 'lucide-react';
 import type {
   ActivityLog,
+  BrandingConfig,
+  CustomCategories,
   KitchenConfig,
+  NavPreferences,
   RolePinMap,
   StaffProfile,
   UserRole,
   WaContact,
   WaContactCategory,
+  WaTemplates,
 } from '../types/kitchen';
 import { playKitchenBell, speakIndonesian } from '../utils/sound';
 import { canManageKitchen, isValidPinFormat } from '../utils/pinAuth';
 import { isValidWaPhone, normalizeIndonesianPhone } from '../utils/kitchenLogic';
 import { PinGateModal } from './PinGateModal';
+import { StudioSettingsSection } from './StudioSettingsSection';
 
 interface SettingsViewProps {
   user: StaffProfile;
   config: KitchenConfig;
+  branding: BrandingConfig;
+  categories: CustomCategories;
+  navPrefs: NavPreferences;
+  waTemplates: WaTemplates;
   rolePins: RolePinMap;
   waContacts: WaContact[];
   activityLogs: ActivityLog[];
@@ -52,6 +61,12 @@ interface SettingsViewProps {
   onUpdateRolePin: (role: UserRole, newPin: string) => Promise<void>;
   onUpdateProfileName: (name: string) => void;
   onUpdateConfig: (next: KitchenConfig) => void;
+  onUpdateBranding: (next: BrandingConfig) => void;
+  onUpdateCategories: (next: CustomCategories) => void;
+  onUpdateNavPrefs: (next: NavPreferences) => void;
+  onUpdateWaTemplates: (next: WaTemplates) => void;
+  onExportBackup: () => void;
+  onRestoreBackup: (dataObj: Record<string, unknown>, keepCurrentPins: boolean) => void;
   onAddWaContact: (contact: Omit<WaContact, 'id'>) => void;
   onUpdateWaContact: (contact: WaContact) => void;
   onDeleteWaContact: (id: string) => void;
@@ -120,6 +135,10 @@ const ROLE_OPTIONS: {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   user,
   config,
+  branding,
+  categories,
+  navPrefs,
+  waTemplates,
   rolePins,
   waContacts,
   activityLogs,
@@ -131,6 +150,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateRolePin,
   onUpdateProfileName,
   onUpdateConfig,
+  onUpdateBranding,
+  onUpdateCategories,
+  onUpdateNavPrefs,
+  onUpdateWaTemplates,
+  onExportBackup,
+  onRestoreBackup,
   onAddWaContact,
   onUpdateWaContact,
   onDeleteWaContact,
@@ -830,6 +855,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </form>
       </section>
+
+      {/* Studio Bebas Edit & Backup JSON (Owner & Head Chef Only) */}
+      {canManage && (
+        <StudioSettingsSection
+          branding={branding}
+          categories={categories}
+          navPrefs={navPrefs}
+          waTemplates={waTemplates}
+          onUpdateBranding={onUpdateBranding}
+          onUpdateCategories={onUpdateCategories}
+          onUpdateNavPrefs={onUpdateNavPrefs}
+          onUpdateWaTemplates={onUpdateWaTemplates}
+          onExportBackup={onExportBackup}
+          onRestoreBackup={onRestoreBackup}
+          onSavedNotice={showSaved}
+        />
+      )}
 
       {/* 5. Activity Log (Audit Trail) */}
       <section className="y2k-card rounded-3xl p-6 space-y-4">

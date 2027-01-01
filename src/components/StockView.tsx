@@ -31,27 +31,41 @@ import { copyTextSafe } from '../utils/clipboard';
 interface StockViewProps {
   user: StaffProfile;
   items: StockItem[];
+  storageCategories?: string[];
   headChefPhone: string;
   onAddItem: (item: StockItem) => void;
   onUpdateItem: (item: StockItem) => void;
   onDeleteItem: (id: string) => void;
+  onBulkDeleteItems?: (ids: string[]) => void;
+  onBulkAdjustQty?: (ids: string[], delta: number) => void;
   onAdjustQty: (id: string, delta: number) => void;
   onOpenWaShare: (message: string, defaultPhone?: string, title?: string) => void;
 }
 
+const DEFAULT_STORAGE = ['Freezer', 'Chiller', 'Dry Store'];
+
 export const StockView: React.FC<StockViewProps> = ({
   user,
   items,
+  storageCategories = DEFAULT_STORAGE,
   headChefPhone,
   onAddItem,
   onUpdateItem,
   onDeleteItem,
+  onBulkDeleteItems,
+  onBulkAdjustQty,
   onAdjustQty,
   onOpenWaShare,
 }) => {
+  const storageOptions = useMemo(
+    () => Array.from(new Set([...storageCategories, ...items.map((i) => i.storage)])),
+    [storageCategories, items]
+  );
   const today = getTodayStr();
   const [search, setSearch] = useState('');
   const [storageFilter, setStorageFilter] = useState<'Semua' | StorageLocation>('Semua');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [sortBy, setSortBy] = useState<'status' | 'name' | 'expiry'>('status');
   const [showEditor, setShowEditor] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -107,7 +121,7 @@ export const StockView: React.FC<StockViewProps> = ({
     setMinQty('2');
     setUnit('Kg');
     setExpiryDate(addDaysStr(today, 7));
-    setStorage('Chiller');
+    setStorage(storageCategories[0] || 'Chiller');
     setUnitCost('25000');
     setShowEditor(true);
   };
@@ -218,7 +232,7 @@ export const StockView: React.FC<StockViewProps> = ({
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1.5 bg-[#f2ecff] dark:bg-[#221b38] p-1 rounded-2xl border border-[#e3dbf5] dark:border-[#342a54]">
-            {(['Semua', 'Freezer', 'Chiller', 'Dry Store'] as const).map((loc) => (
+            {(['Semua', ...storageOptions] as const).map((loc) => (
               <button
                 key={loc}
                 type="button"
@@ -254,13 +268,92 @@ export const StockView: React.FC<StockViewProps> = ({
         </div>
       </div>
 
+      {/* Bulk Actions Bar */}
+      {selectedIds.length > 0 && (
+        <div className="y2k-card rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 border-[#5b2eff]/50 bg-[#eee4ff]/70 dark:bg-[#2a1d4a]/80">
+          <p className="text-sm font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+            {selectedIds.length} bahan dipilih
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {onBulkAdjustQty && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBulkAdjustQty(selectedIds, 1);
+                  }}
+                  className="min-h-[38px] px-3 rounded-xl bg-[#059669] text-white text-xs font-bold"
+                >
+                  Restock +1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBulkAdjustQty(selectedIds, 5);
+                  }}
+                  className="min-h-[38px] px-3 rounded-xl bg-[#047857] text-white text-xs font-bold"
+                >
+                  Restock +5
+                </button>
+              </>
+            )}
+            {canManage && onBulkDeleteItems && (
+              confirmBulkDelete ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBulkDeleteItems(selectedIds);
+                    setSelectedIds([]);
+                    setConfirmBulkDelete(false);
+                  }}
+                  className="min-h-[38px] px-3 rounded-xl bg-[#e11d48] text-white text-xs font-bold"
+                >
+                  Yakin Hapus {selectedIds.length}?
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="min-h-[38px] px-3 rounded-xl bg-[#ffe2ea] dark:bg-[#401528] text-[#be123c] dark:text-[#fda4af] text-xs font-bold"
+                >
+                  Hapus Terpilih
+                </button>
+              )
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedIds([]);
+                setConfirmBulkDelete(false);
+              }}
+              className="min-h-[38px] px-3 rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#1a142d] text-xs font-bold"
+            >
+              Batal
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Desktop Table */}
       <div className="hidden md:block y2k-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-[#e5def5] dark:border-[#2e254c] bg-gradient-to-r from-[#def0ff]/70 to-[#eee4ff]/70 dark:from-[#162b47]/60 dark:to-[#2b1d4a]/60 text-xs uppercase tracking-wide text-[#473b66] dark:text-[#c9bfe2]">
-                <th className="py-3.5 px-5 font-bold">Nama Bahan</th>
+                <th className="py-3.5 pl-4 pr-2 w-10">
+                  <input
+                    type="checkbox"
+                    aria-label="Pilih semua bahan"
+                    checked={filtered.length > 0 && filtered.every((f) => selectedIds.includes(f.id))}
+                    onChange={(e) => {
+                      if (e.target.checked) setSelectedIds(filtered.map((f) => f.id));
+                      else setSelectedIds([]);
+                      setConfirmBulkDelete(false);
+                    }}
+                    className="w-4 h-4 accent-[#5b2eff]"
+                  />
+                </th>
+                <th className="py-3.5 px-4 font-bold">Nama Bahan</th>
                 <th className="py-3.5 px-4 font-bold">Simpan</th>
                 <th className="py-3.5 px-4 font-bold text-right">Sisa Stok</th>
                 <th className="py-3.5 px-4 font-bold">Expired</th>
@@ -273,9 +366,26 @@ export const StockView: React.FC<StockViewProps> = ({
                 const st = getStockStatus(item, today);
                 const daysLeft = getDaysUntilExpiry(item.expiryDate, today);
                 const isConfirming = confirmDeleteId === item.id;
+                const isChecked = selectedIds.includes(item.id);
                 return (
                   <tr key={item.id} className={rowBgClass(st)}>
-                    <td className="py-4 px-5">
+                    <td className="py-4 pl-4 pr-2">
+                      <input
+                        type="checkbox"
+                        aria-label={`Pilih ${item.name}`}
+                        checked={isChecked}
+                        onChange={(e) => {
+                          setSelectedIds((prev) =>
+                            e.target.checked
+                              ? [...prev, item.id]
+                              : prev.filter((id) => id !== item.id)
+                          );
+                          setConfirmBulkDelete(false);
+                        }}
+                        className="w-4 h-4 accent-[#5b2eff]"
+                      />
+                    </td>
+                    <td className="py-4 px-4">
                       <p className="font-bold text-[#1f1735] dark:text-[#f5f2ff]">{item.name}</p>
                       <p className="text-xs sm:text-sm text-[#6b5f87] dark:text-[#9f93be] tabular-nums">
                         Min {item.minQuantity} {item.unit} · {formatRupiah(item.unitCost)}/
@@ -369,7 +479,7 @@ export const StockView: React.FC<StockViewProps> = ({
               {filtered.length === 0 && (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={7}
                     className="py-10 text-center text-[#6b5f87] dark:text-[#9f93be]"
                   >
                     Nggak ketemu bahan yang cocok nih, coba kata kunci lain.
@@ -618,9 +728,11 @@ export const StockView: React.FC<StockViewProps> = ({
                     onChange={(e) => setStorage(e.target.value as StorageLocation)}
                     className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
                   >
-                    <option value="Freezer">Freezer</option>
-                    <option value="Chiller">Chiller</option>
-                    <option value="Dry Store">Dry Store</option>
+                    {storageOptions.map((loc) => (
+                      <option key={loc} value={loc}>
+                        {loc}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

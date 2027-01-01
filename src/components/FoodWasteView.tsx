@@ -18,6 +18,7 @@ interface FoodWasteViewProps {
   onAddWaste: (rec: FoodWasteRecord) => void;
   onUpdateWaste: (rec: FoodWasteRecord) => void;
   onDeleteWaste: (id: string) => void;
+  onBulkDeleteWastes?: (ids: string[]) => void;
 }
 
 export const FoodWasteView: React.FC<FoodWasteViewProps> = ({
@@ -27,12 +28,15 @@ export const FoodWasteView: React.FC<FoodWasteViewProps> = ({
   onAddWaste,
   onUpdateWaste,
   onDeleteWaste,
+  onBulkDeleteWastes,
 }) => {
   const today = getTodayStr();
   const [period, setPeriod] = useState<'harian' | 'mingguan' | 'bulanan'>('mingguan');
   const [showEditor, setShowEditor] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
   const [ingredientName, setIngredientName] = useState(stockItems[0]?.name || '');
   const [quantity, setQuantity] = useState('0.5');
@@ -64,6 +68,29 @@ export const FoodWasteView: React.FC<FoodWasteViewProps> = ({
   }, [wastes, period, today]);
 
   const totalLoss = filtered.reduce((acc, w) => acc + w.estimatedLoss, 0);
+  const showBulk = Boolean(canManage && onBulkDeleteWastes);
+  const validSelectedIds = useMemo(
+    () => selectedIds.filter((id) => filtered.some((w) => w.id === id)),
+    [selectedIds, filtered]
+  );
+  const allFilteredSelected =
+    filtered.length > 0 && validSelectedIds.length === filtered.length;
+
+  const toggleSelectId = (id: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAll = () => {
+    setConfirmBulkDelete(false);
+    if (allFilteredSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(filtered.map((w) => w.id));
+    }
+  };
 
   const handleIngredientChange = (name: string) => {
     setIngredientName(name);
@@ -209,11 +236,64 @@ export const FoodWasteView: React.FC<FoodWasteViewProps> = ({
         </div>
       </section>
 
+      {showBulk && validSelectedIds.length > 0 && (
+        <div className="y2k-card px-4 py-3 flex flex-wrap items-center justify-between gap-3 border-[#f9b6cb] dark:border-[#732f4f] bg-[#fff5f8] dark:bg-[#2a1420] no-print">
+          <span className="text-sm font-bold text-[#9f1239] dark:text-[#fecdd8]">
+            {validSelectedIds.length} log waste dipilih
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedIds([]);
+                setConfirmBulkDelete(false);
+              }}
+              className="min-h-[38px] px-3 rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#1a142d] text-xs font-bold text-[#473b66] dark:text-[#c9bfe2]"
+            >
+              Batal Pilih
+            </button>
+            {confirmBulkDelete ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onBulkDeleteWastes?.(validSelectedIds);
+                  setSelectedIds([]);
+                  setConfirmBulkDelete(false);
+                }}
+                className="min-h-[38px] px-3.5 rounded-xl bg-[#be123c] text-white text-xs font-bold"
+              >
+                Yakin Hapus {validSelectedIds.length}!
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmBulkDelete(true)}
+                className="min-h-[38px] px-3.5 rounded-xl bg-[#ffe2ea] dark:bg-[#401528] text-[#be123c] dark:text-[#fda4af] text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Hapus Terpilih
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <section className="y2k-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[680px]">
             <thead>
               <tr className="border-b border-[#e5def5] dark:border-[#2e254c] bg-gradient-to-r from-[#ffe2ea]/70 to-[#eee4ff]/70 dark:from-[#401528]/60 dark:to-[#2b1d4a]/60 text-xs uppercase tracking-wide text-[#473b66] dark:text-[#c9bfe2]">
+                {showBulk && (
+                  <th className="py-3.5 pl-4 pr-2 w-10 no-print">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua log waste"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAll}
+                      className="w-4 h-4 accent-[#e11d48] rounded cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="py-3.5 px-5 font-bold">Tanggal</th>
                 <th className="py-3.5 px-4 font-bold">Nama Bahan</th>
                 <th className="py-3.5 px-4 font-bold text-right">Jumlah</th>
@@ -227,7 +307,7 @@ export const FoodWasteView: React.FC<FoodWasteViewProps> = ({
               {filtered.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={canManage ? 7 : 6}
+                    colSpan={(canManage ? 7 : 6) + (showBulk ? 1 : 0)}
                     className="py-10 text-center text-[#6b5f87] dark:text-[#9f93be]"
                   >
                     Mantap! Nggak ada food waste di periode ini.
@@ -236,11 +316,25 @@ export const FoodWasteView: React.FC<FoodWasteViewProps> = ({
               ) : (
                 filtered.map((w) => {
                   const isConfirming = confirmDeleteId === w.id;
+                  const isSelected = validSelectedIds.includes(w.id);
                   return (
                     <tr
                       key={w.id}
-                      className="hover:bg-[#f7f4ff] dark:hover:bg-[#201936] transition"
+                      className={`hover:bg-[#f7f4ff] dark:hover:bg-[#201936] transition ${
+                        isSelected ? 'bg-[#fff5f8] dark:bg-[#2a1420]/60' : ''
+                      }`}
                     >
+                      {showBulk && (
+                        <td className="py-4 pl-4 pr-2 no-print">
+                          <input
+                            type="checkbox"
+                            aria-label={`Pilih waste ${w.ingredientName}`}
+                            checked={isSelected}
+                            onChange={() => toggleSelectId(w.id)}
+                            className="w-4 h-4 accent-[#e11d48] rounded cursor-pointer"
+                          />
+                        </td>
+                      )}
                       <td className="py-4 px-5 tabular-nums text-[#5e527a] dark:text-[#b9afd4]">
                         {w.date}
                       </td>

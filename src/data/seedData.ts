@@ -1,18 +1,25 @@
 import type {
+  ActiveTab,
   ActivityLog,
   AttendanceRecord,
+  BrandingConfig,
+  CustomCategories,
   ExpenseRecord,
   FoodWasteRecord,
   HandoverNote,
   KitchenConfig,
   KitchenOrder,
+  NavPreferences,
   PrepTask,
+  PurchaseLog,
   Recipe,
   SalesHistoryPoint,
   ShiftChecklistItem,
   StaffMember,
   StockItem,
+  Supplier,
   WaContact,
+  WaTemplates,
 } from '../types/kitchen';
 
 import chefAvatarUrl from '../assets/images/chef_avatar_portrait_1798755461424.jpg';
@@ -737,3 +744,117 @@ export function createSeedActivityLogs(): ActivityLog[] {
     },
   ];
 }
+
+export const ALL_NAV_TABS: readonly ActiveTab[] = [
+  'dashboard',
+  'pos',
+  'kds',
+  'recipes',
+  'stock',
+  'prep',
+  'handover',
+  'suppliers',
+  'attendance',
+  'waste',
+  'reports',
+  'team',
+  'guide',
+  'settings',
+];
+
+export const DEFAULT_BRANDING: BrandingConfig = {
+  appName: 'Kitchen Helper',
+  slogan: 'Ops dapur rapi, kasir sat-set, cuan makin slay!',
+  receiptFooter: 'Makasih udah order! Jangan lupa mampir lagi ya ✨',
+};
+
+export const DEFAULT_CUSTOM_CATEGORIES: CustomCategories = {
+  menu: ['Makanan Utama', 'Appetizer', 'Dessert', 'Minuman'],
+  storage: ['Freezer', 'Chiller', 'Dry Store'],
+  expense: ['Bahan Baku', 'Gas & Listrik', 'Kemasan', 'Lainnya'],
+};
+
+export const DEFAULT_NAV_PREFERENCES: NavPreferences = {
+  order: [...ALL_NAV_TABS],
+  hidden: [],
+};
+
+export const DEFAULT_WA_TEMPLATES: WaTemplates = {
+  shopping:
+    '*LIST BELANJA {{nama_resto}}*\nTanggal: {{tanggal}}\n\n{{isi}}\n\nTolong bantu konfirmasi harga & pengiriman ya. Makasih! — {{nama_user}}',
+  report:
+    '*LAPORAN HARIAN {{nama_resto}}*\nTanggal: {{tanggal}}\n\n{{isi}}\n\nDilaporkan oleh: {{nama_user}}',
+  handover:
+    '*SERAH TERIMA SHIFT {{nama_resto}}*\nTanggal: {{tanggal}}\nShift: {{shift}}\n\n{{isi}}\n\nDari: {{nama_user}}',
+  receipt:
+    '*STRUK {{nama_resto}}*\n_{{slogan}}_\nNo: {{kode_order}} · {{meja}} ({{tamu}})\nWaktu: {{tanggal}}\n--------------------\n{{isi}}\n\n{{footer}}',
+  crew:
+    'Halo {{nama_kru}}, info dari *{{nama_resto}}* ({{tanggal}}):\n{{isi}}\n\n— {{nama_user}}',
+};
+
+export function createSeedSuppliers(): Supplier[] {
+  return [
+    {
+      id: 'sup-pasar',
+      name: 'Pasar Pagi Segar Jaya',
+      category: 'Sayur & Bumbu',
+      phone: '6281299887766',
+      address: 'Jl. Pasar Induk Blok B No. 12',
+      note: 'Order sebelum jam 05:30 buat pengiriman pagi',
+      favorite: true,
+    },
+    {
+      id: 'sup-ayam',
+      name: 'Sumber Ayam Nusantara',
+      category: 'Protein & Daging',
+      phone: '6281355443322',
+      address: 'Kawasan Niaga Barat Kav. 4',
+      note: 'Ayam fillet fresh harian, min order 5kg',
+      favorite: true,
+    },
+    {
+      id: 'sup-sembako',
+      name: 'Grosir Sembako Maju',
+      category: 'Dry Store & Kemasan',
+      phone: '6285712349988',
+      address: 'Jl. Raya Gudang No. 88',
+      note: 'Beras, gula, kecap, box bento',
+      favorite: false,
+    },
+  ];
+}
+
+export function createSeedPurchaseLogs(): PurchaseLog[] {
+  const today = getTodayStr();
+  return [
+    {
+      id: 'pur-1',
+      date: today,
+      supplierId: 'sup-pasar',
+      supplierName: 'Pasar Pagi Segar Jaya',
+      itemName: 'Cabai Rawit Merah',
+      stockItemId: 'st-sambal',
+      quantity: 2,
+      unit: 'Kg',
+      totalCost: 130000,
+      note: 'Cabai merah segar kualitas grade A',
+      autoRestocked: true,
+      autoExpensed: true,
+    },
+    {
+      id: 'pur-2',
+      date: addDaysStr(today, -2),
+      supplierId: 'sup-ayam',
+      supplierName: 'Sumber Ayam Nusantara',
+      itemName: 'Ayam Fillet Paha',
+      stockItemId: 'st-ayam',
+      quantity: 10,
+      unit: 'Kg',
+      totalCost: 440000,
+      note: 'Pengiriman pagi tepat waktu',
+      autoRestocked: true,
+      autoExpensed: true,
+    },
+  ];
+}
+

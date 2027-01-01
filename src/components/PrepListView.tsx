@@ -23,6 +23,8 @@ interface PrepListViewProps {
   onAddTask: (task: PrepTask) => void;
   onUpdateTask: (task: PrepTask) => void;
   onDeleteTask: (id: string) => void;
+  onBulkSetCompleted?: (ids: string[], completed: boolean) => void;
+  onBulkDeleteTasks?: (ids: string[]) => void;
 }
 
 export const PrepListView: React.FC<PrepListViewProps> = ({
@@ -33,10 +35,14 @@ export const PrepListView: React.FC<PrepListViewProps> = ({
   onAddTask,
   onUpdateTask,
   onDeleteTask,
+  onBulkSetCompleted,
+  onBulkDeleteTasks,
 }) => {
   const [showEditor, setShowEditor] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [title, setTitle] = useState('');
   const [assigneeName, setAssigneeName] = useState(staffNames[0] || 'Budi Santoso');
   const [deadline, setDeadline] = useState('10:00');
@@ -214,10 +220,80 @@ export const PrepListView: React.FC<PrepListViewProps> = ({
         </section>
       )}
 
+      {/* Bulk Actions Toolbar */}
+      {tasks.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-1">
+          <label className="inline-flex items-center gap-2 text-sm font-bold text-[#4c3e6b] dark:text-[#c7bce0] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={tasks.length > 0 && tasks.every((t) => selectedIds.includes(t.id))}
+              onChange={(e) => {
+                setSelectedIds(e.target.checked ? tasks.map((t) => t.id) : []);
+                setConfirmBulkDelete(false);
+              }}
+              className="w-4 h-4 accent-[#5b2eff]"
+            />
+            Pilih semua ({selectedIds.length}/{tasks.length})
+          </label>
+          {selectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {onBulkSetCompleted && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onBulkSetCompleted(selectedIds, true);
+                      setSelectedIds([]);
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl bg-[#059669] text-white text-xs font-bold"
+                  >
+                    Tandai Kelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onBulkSetCompleted(selectedIds, false);
+                      setSelectedIds([]);
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#1a142d] border border-[#dfd7f2] dark:border-[#342a54] text-xs font-bold"
+                  >
+                    Buka Lagi
+                  </button>
+                </>
+              )}
+              {canManage && onBulkDeleteTasks && (
+                confirmBulkDelete ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onBulkDeleteTasks(selectedIds);
+                      setSelectedIds([]);
+                      setConfirmBulkDelete(false);
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl bg-[#e11d48] text-white text-xs font-bold"
+                  >
+                    Yakin Hapus {selectedIds.length}?
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkDelete(true)}
+                    className="min-h-[38px] px-3 rounded-xl bg-[#ffe2ea] dark:bg-[#401528] text-[#be123c] dark:text-[#fda4af] text-xs font-bold"
+                  >
+                    Hapus Terpilih
+                  </button>
+                )
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Tasks List */}
       <div className="space-y-3">
         {tasks.map((task) => {
           const isConfirming = confirmDeleteId === task.id;
+          const isSelected = selectedIds.includes(task.id);
           return (
             <div
               key={task.id}
@@ -227,12 +303,25 @@ export const PrepListView: React.FC<PrepListViewProps> = ({
                   : 'y2k-card'
               }`}
             >
-              <button
-                type="button"
-                onClick={() => onToggleTask(task.id)}
-                className="flex items-start gap-4 text-left flex-1 min-h-[48px]"
-              >
-                {task.completed ? (
+              <div className="flex items-start gap-3 flex-1">
+                <input
+                  type="checkbox"
+                  aria-label={`Pilih misi ${task.title}`}
+                  checked={isSelected}
+                  onChange={(e) => {
+                    setSelectedIds((prev) =>
+                      e.target.checked ? [...prev, task.id] : prev.filter((id) => id !== task.id)
+                    );
+                    setConfirmBulkDelete(false);
+                  }}
+                  className="w-4 h-4 accent-[#5b2eff] mt-2 shrink-0"
+                />
+                <button
+                  type="button"
+                  onClick={() => onToggleTask(task.id)}
+                  className="flex items-start gap-4 text-left flex-1 min-h-[48px]"
+                >
+                  {task.completed ? (
                   <CheckCircle2 className="w-8 h-8 text-[#059669] dark:text-[#6ee7b7] shrink-0 mt-0.5" />
                 ) : (
                   <Circle className="w-8 h-8 text-[#9b8ec2] dark:text-[#6f6196] shrink-0 mt-0.5" />
@@ -252,7 +341,8 @@ export const PrepListView: React.FC<PrepListViewProps> = ({
                     mnt
                   </p>
                 </div>
-              </button>
+                </button>
+              </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0 pl-12 sm:pl-0">
                 {!task.completed && (

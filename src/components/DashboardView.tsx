@@ -10,19 +10,22 @@ import {
   MessageCircle,
   Package,
   Settings,
+  ShoppingBag,
   SlidersHorizontal,
   Trash2,
+  Truck,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { ActiveTab, KitchenConfig, StaffProfile } from '../types/kitchen';
+import type { ActiveTab, BrandingConfig, KitchenConfig, StaffProfile } from '../types/kitchen';
 import { getActiveShiftLabel } from '../utils/kitchenLogic';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface DashboardViewProps {
   user: StaffProfile;
   config: KitchenConfig;
+  branding: BrandingConfig;
   pendingOrdersCount: number;
   overdueOrdersCount: number;
   lowStockCount: number;
@@ -46,6 +49,7 @@ const ROLE_LABELS: Record<StaffProfile['role'], string> = {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   user,
   config,
+  branding,
   pendingOrdersCount,
   overdueOrdersCount,
   lowStockCount,
@@ -161,17 +165,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Hero Top Summary */}
       <section className="y2k-card rounded-3xl p-4 sm:p-6">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <p className="text-sm sm:text-base font-medium text-[#5e527a] dark:text-[#b9afd4]">
-              Gaspol shift ini · {dayDateLabel} · {shift.name} ({shift.range})
-            </p>
-            <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#1f1735] dark:text-[#f5f2ff] font-mono tabular-nums">
-                {timeLabel}
-              </h1>
-              <span className="font-display text-base sm:text-lg font-bold text-[#5b2eff] dark:text-[#c4b5fd]">
-                {config.name}
-              </span>
+          <div className="flex items-start gap-3.5">
+            {branding.logoDataUrl && (
+              <img
+                src={branding.logoDataUrl}
+                alt={branding.appName}
+                className="w-12 h-12 rounded-2xl object-cover border border-[#e3dbf5] dark:border-[#342a54] shrink-0 mt-0.5"
+              />
+            )}
+            <div>
+              <p className="text-sm sm:text-base font-medium text-[#5e527a] dark:text-[#b9afd4]">
+                {branding.slogan} · {dayDateLabel} · {shift.name} ({shift.range})
+              </p>
+              <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#1f1735] dark:text-[#f5f2ff] font-mono tabular-nums">
+                  {timeLabel}
+                </h1>
+                <span className="font-display text-base sm:text-lg font-bold text-[#5b2eff] dark:text-[#c4b5fd]">
+                  {branding.appName} · {config.name}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -375,11 +388,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </button>
         <button
           type="button"
+          onClick={() => onNavigate('pos')}
+          className="min-h-[50px] px-5 rounded-2xl bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] hover:opacity-95 text-white font-bold text-base inline-flex items-center justify-center gap-2 transition"
+        >
+          <ShoppingBag className="w-5 h-5" />
+          <span>Menu &amp; Kasir</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('suppliers')}
+          className="min-h-[50px] px-5 rounded-2xl y2k-card hover:bg-[#f2edff] dark:hover:bg-[#251c40] text-[#1f1735] dark:text-[#f5f2ff] font-bold text-base inline-flex items-center justify-center gap-2 transition"
+        >
+          <Truck className="w-5 h-5 text-[#059669] dark:text-[#6ee7b7]" />
+          <span>Supplier &amp; Belanja</span>
+        </button>
+        <button
+          type="button"
           onClick={() => onNavigate('handover')}
           className="min-h-[50px] px-5 rounded-2xl y2k-card hover:bg-[#eefcf6] dark:hover:bg-[#10382e] text-[#1f1735] dark:text-[#f5f2ff] font-bold text-base inline-flex items-center justify-center gap-2 transition"
         >
           <ClipboardList className="w-5 h-5 text-[#059669] dark:text-[#6ee7b7]" />
-          <span>Serah Terima & Checklist</span>
+          <span>Serah Terima &amp; Checklist</span>
         </button>
         {!simpleMode && (
           <button

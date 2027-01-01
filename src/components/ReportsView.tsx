@@ -24,6 +24,7 @@ import {
   downloadCsvFile,
   formatRupiah,
   getStockStatus,
+  renderWaTemplate,
 } from '../utils/kitchenLogic';
 import { canManageKitchen } from '../utils/pinAuth';
 import { getTodayStr } from '../data/seedData';
@@ -38,12 +39,18 @@ interface ReportsViewProps {
   expenses: ExpenseRecord[];
   salesHistory: SalesHistoryPoint[];
   headChefPhone: string;
+  expenseCategories?: string[];
+  waTemplateReport?: string;
+  brandingName?: string;
   onAddExpense: (rec: ExpenseRecord) => void;
   onUpdateExpense: (rec: ExpenseRecord) => void;
   onDeleteExpense: (id: string) => void;
+  onBulkDeleteExpenses?: (ids: string[]) => void;
   onUpdateHistoryPoint: (point: SalesHistoryPoint) => void;
   onOpenWaShare: (message: string, defaultPhone?: string, title?: string) => void;
 }
+
+const DEFAULT_EXPENSE_CATEGORIES = ['Bahan Baku', 'Gas & Listrik', 'Kemasan', 'Lainnya'];
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
   user,
@@ -54,21 +61,34 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   expenses,
   salesHistory,
   headChefPhone,
+  expenseCategories,
+  waTemplateReport,
+  brandingName,
   onAddExpense,
   onUpdateExpense,
   onDeleteExpense,
+  onBulkDeleteExpenses,
   onUpdateHistoryPoint,
   onOpenWaShare,
 }) => {
+  const categoryOptions = useMemo(
+    () =>
+      expenseCategories && expenseCategories.length > 0
+        ? expenseCategories
+        : DEFAULT_EXPENSE_CATEGORIES,
+    [expenseCategories]
+  );
   const today = getTodayStr();
   const [recapPeriod, setRecapPeriod] = useState<'mingguan' | 'bulanan'>('mingguan');
   const [showExpenseEditor, setShowExpenseEditor] = useState(false);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [confirmDeleteExpenseId, setConfirmDeleteExpenseId] = useState<string | null>(null);
+  const [selectedExpenseIds, setSelectedExpenseIds] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const [expTitle, setExpTitle] = useState('');
-  const [expCategory, setExpCategory] = useState<ExpenseCategory>('Bahan Baku');
+  const [expCategory, setExpCategory] = useState<ExpenseCategory>(categoryOptions[0] || 'Bahan Baku');
   const [expAmount, setExpAmount] = useState('150000');
   const [expNote, setExpNote] = useState('');
   const [expDate, setExpDate] = useState(today);
@@ -146,12 +166,45 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const maxOrdersBar = Math.max(1, ...chartData.map((d) => d.ordersCount));
 
-  const reportShareText = `*LAPORAN DAPUR (${today})*\n\n• Total Order Hari Ini: ${daily.totalOrders}\n• Omzet Hari Ini: ${formatRupiah(daily.totalRevenue)}\n• Pengeluaran Hari Ini: ${formatRupiah(daily.totalExpense)}\n• Food Waste Hari Ini: ${formatRupiah(daily.totalWasteLoss)}\n• Stok Sekarat/Habis: ${lowStockCount} bahan\n\n*Rekap ${recapPeriod === 'mingguan' ? 'Mingguan' : 'Bulanan'}*\n• Total Order: ${displayOrders}\n• Total Omzet: ${formatRupiah(displayRevenue)}\n• Total Pengeluaran: ${formatRupiah(displayExpense)}`;
+  const reportBody = `• Total Order Hari Ini: ${daily.totalOrders}\n• Omzet Hari Ini: ${formatRupiah(daily.totalRevenue)}\n• Pengeluaran Hari Ini: ${formatRupiah(daily.totalExpense)}\n• Food Waste Hari Ini: ${formatRupiah(daily.totalWasteLoss)}\n• Stok Sekarat/Habis: ${lowStockCount} bahan\n\n*Rekap ${recapPeriod === 'mingguan' ? 'Mingguan' : 'Bulanan'}*\n• Total Order: ${displayOrders}\n• Total Omzet: ${formatRupiah(displayRevenue)}\n• Total Pengeluaran: ${formatRupiah(displayExpense)}`;
+
+  const reportShareText = waTemplateReport?.trim()
+    ? renderWaTemplate(waTemplateReport, {
+        nama_resto: brandingName || 'Kitchen Helper',
+        tanggal: today,
+        isi: reportBody,
+        nama_user: user.name,
+      })
+    : `*LAPORAN DAPUR (${today})*\n\n${reportBody}`;
+
+  const showBulkExpense = Boolean(canManage && onBulkDeleteExpenses);
+  const validSelectedExpenseIds = useMemo(
+    () => selectedExpenseIds.filter((id) => expenses.some((e) => e.id === id)),
+    [selectedExpenseIds, expenses]
+  );
+  const allExpensesSelected =
+    expenses.length > 0 && validSelectedExpenseIds.length === expenses.length;
+
+  const toggleExpenseSelect = (id: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedExpenseIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleAllExpenses = () => {
+    setConfirmBulkDelete(false);
+    if (allExpensesSelected) {
+      setSelectedExpenseIds([]);
+    } else {
+      setSelectedExpenseIds(expenses.map((e) => e.id));
+    }
+  };
 
   const openAddExpense = () => {
     setEditingExpenseId(null);
     setExpTitle('');
-    setExpCategory('Bahan Baku');
+    setExpCategory(categoryOptions[0] || 'Bahan Baku');
     setExpAmount('150000');
     setExpNote('');
     setExpDate(today);
@@ -483,15 +536,65 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
       {/* Expense Ledger */}
       <section className="y2k-card overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#ebe4fa] dark:border-[#2e254c] flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-[#ebe4fa] dark:border-[#2e254c] flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-display text-xl font-bold text-[#1f1735] dark:text-[#f5f2ff]">
             Log Pengeluaran Harian
           </h2>
+          {showBulkExpense && validSelectedExpenseIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 no-print">
+              <span className="text-xs font-bold text-[#9f1239] dark:text-[#fecdd8]">
+                {validSelectedExpenseIds.length} dipilih
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedExpenseIds([]);
+                  setConfirmBulkDelete(false);
+                }}
+                className="min-h-[34px] px-2.5 rounded-xl border border-[#dfd7f2] dark:border-[#342a54] text-xs font-bold text-[#473b66] dark:text-[#c9bfe2]"
+              >
+                Batal
+              </button>
+              {confirmBulkDelete ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onBulkDeleteExpenses?.(validSelectedExpenseIds);
+                    setSelectedExpenseIds([]);
+                    setConfirmBulkDelete(false);
+                  }}
+                  className="min-h-[34px] px-3 rounded-xl bg-[#be123c] text-white text-xs font-bold"
+                >
+                  Yakin Hapus!
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="min-h-[34px] px-3 rounded-xl bg-[#ffe2ea] dark:bg-[#401528] text-[#be123c] dark:text-[#fda4af] text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Hapus Terpilih
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse min-w-[620px]">
             <thead>
               <tr className="border-b border-[#e5def5] dark:border-[#2e254c] bg-gradient-to-r from-[#eee4ff]/70 to-[#def0ff]/70 dark:from-[#2b1d4a]/60 dark:to-[#162b47]/60 text-xs uppercase tracking-wide text-[#473b66] dark:text-[#c9bfe2]">
+                {showBulkExpense && (
+                  <th className="py-3 pl-4 pr-2 w-10 no-print">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua pengeluaran"
+                      checked={allExpensesSelected}
+                      onChange={toggleAllExpenses}
+                      className="w-4 h-4 accent-[#5b2eff] rounded cursor-pointer"
+                    />
+                  </th>
+                )}
                 <th className="py-3 px-5 font-bold">Tanggal</th>
                 <th className="py-3 px-4 font-bold">Keperluan</th>
                 <th className="py-3 px-4 font-bold">Kategori</th>
@@ -502,11 +605,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <tbody className="divide-y divide-[#f2ecff] dark:divide-[#261f40] text-sm sm:text-base">
               {expenses.map((exp) => {
                 const isConfirming = confirmDeleteExpenseId === exp.id;
+                const isSelected = validSelectedExpenseIds.includes(exp.id);
                 return (
                   <tr
                     key={exp.id}
-                    className="hover:bg-[#f7f4ff] dark:hover:bg-[#201936] transition"
+                    className={`hover:bg-[#f7f4ff] dark:hover:bg-[#201936] transition ${
+                      isSelected ? 'bg-[#f3eeff] dark:bg-[#241b3d]' : ''
+                    }`}
                   >
+                    {showBulkExpense && (
+                      <td className="py-3.5 pl-4 pr-2 no-print">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih pengeluaran ${exp.title}`}
+                          checked={isSelected}
+                          onChange={() => toggleExpenseSelect(exp.id)}
+                          className="w-4 h-4 accent-[#5b2eff] rounded cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="py-3.5 px-5 tabular-nums text-[#5e527a] dark:text-[#b9afd4]">
                       {exp.date}
                     </td>
@@ -572,7 +689,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               {expenses.length === 0 && (
                 <tr>
                   <td
-                    colSpan={canManage ? 5 : 4}
+                    colSpan={(canManage ? 5 : 4) + (showBulkExpense ? 1 : 0)}
                     className="py-8 text-center text-[#6b5f87] dark:text-[#9f93be]"
                   >
                     Belum ada catatan pengeluaran.
@@ -638,10 +755,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     onChange={(e) => setExpCategory(e.target.value as ExpenseCategory)}
                     className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] px-3 text-base bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff]"
                   >
-                    <option value="Bahan Baku">Bahan Baku</option>
-                    <option value="Gas & Listrik">Gas & Listrik</option>
-                    <option value="Kemasan">Kemasan</option>
-                    <option value="Lainnya">Lainnya</option>
+                    {!categoryOptions.includes(expCategory) && expCategory && (
+                      <option value={expCategory}>{expCategory}</option>
+                    )}
+                    {categoryOptions.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>

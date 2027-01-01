@@ -1,10 +1,17 @@
 import type {
+  ActiveTab,
+  BrandingConfig,
   ExpenseRecord,
   FoodWasteRecord,
   KitchenOrder,
+  NavPreferences,
+  OrderItem,
+  PrepTask,
   Recipe,
+  StaffMember,
   StockHealthStatus,
   StockItem,
+  Supplier,
 } from '../types/kitchen';
 
 export function formatRupiah(value: number): string {
@@ -329,3 +336,348 @@ export function downloadCsvFile(filename: string, headers: string[], rows: (stri
   a.click();
   URL.revokeObjectURL(url);
 }
+
+export interface PosTotalsResult {
+  subtotal: number;
+  discount: number;
+  total: number;
+  paid: number;
+  change: number;
+  shortage: number;
+  isPaidEnough: boolean;
+}
+
+export function calculatePosTotals(
+  items: Pick<OrderItem, 'unitPrice' | 'quantity'>[],
+  rawDiscount = 0,
+  rawPaid = 0
+): PosTotalsResult {
+  const subtotal = items.reduce(
+    (sum, item) => sum + Math.max(0, Number(item.unitPrice) || 0) * Math.max(0, Number(item.quantity) || 0),
+    0
+  );
+  const discount = Math.min(subtotal, Math.max(0, Math.round(Number(rawDiscount) || 0)));
+  const total = Math.max(0, subtotal - discount);
+  const paid = Math.max(0, Math.round(Number(rawPaid) || 0));
+  const diff = paid - total;
+  return {
+    subtotal,
+    discount,
+    total,
+    paid,
+    change: diff > 0 ? diff : 0,
+    shortage: diff < 0 ? Math.abs(diff) : 0,
+    isPaidEnough: paid >= total,
+  };
+}
+
+/**
+ * Plain-text interpolation for customizable WhatsApp message templates.
+ * Replaces `{{key}}` safely without HTML injection.
+ */
+export function renderWaTemplate(template: string, vars: Record<string, string | number>): string {
+  return String(template || '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => {
+    const val = vars[key];
+    return val === undefined || val === null ? '' : String(val);
+  });
+}
+
+export function buildReceiptText(
+  order: KitchenOrder,
+  branding: BrandingConfig,
+  template?: string
+): string {
+  const dateObj = new Date(order.createdAtMs);
+  const tanggal = `${String(dateObj.getDate()).padStart(2, '0')}/${String(
+    dateObj.getMonth() + 1
+  ).padStart(2, '0')}/${dateObj.getFullYear()} ${String(dateObj.getHours()).padStart(
+    2,
+    '0'
+  )}:${String(dateObj.getMinutes()).padStart(2, '0')}`;
+  const itemLines = order.items
+    .map(
+      (i) =>
+        `${i.quantity}x ${i.name} — ${formatRupiah(i.unitPrice * i.quantity)}`
+    )
+    .join('\n');
+  const subtotal = order.subtotalAmount ?? order.totalAmount;
+  const discount = order.discountAmount ?? 0;
+  const lines = [
+    itemLines,
+    '--------------------',
+    `Subtotal: ${formatRupiah(subtotal)}`,
+    ...(discount > 0 ? [`Diskon: -${formatRupiah(discount)}`] : []),
+    `TOTAL: ${formatRupiah(order.totalAmount)}`,
+    ...(order.paymentMethod ? [`Bayar (${order.paymentMethod}): ${formatRupiah(order.paidAmount ?? order.totalAmount)}`] : []),
+    ...(typeof order.changeAmount === 'number' && order.changeAmount > 0
+      ? [`Kembalian: ${formatRupiah(order.changeAmount)}`]
+      : []),
+    ...(order.notes ? [`Catatan: ${order.notes}`] : []),
+  ].join('\n');
+
+  const fallback = `*STRUK {{nama_resto}}*\nNo: {{kode_order}} · {{meja}} ({{tamu}})\nWaktu: {{tanggal}}\n--------------------\n{{isi}}\n\n{{footer}}`;
+  return renderWaTemplate(template || fallback, {
+    nama_resto: branding.appName,
+    slogan: branding.slogan,
+    kode_order: order.orderCode,
+    meja: order.tableNumber,
+    tamu: order.customerName,
+    tanggal,
+    isi: lines,
+    total: formatRupiah(order.totalAmount),
+    footer: branding.receiptFooter || 'Makasih udah order!',
+  });
+}
+
+export const LOCKED_VISIBLE_TABS: readonly ActiveTab[] = ['dashboard', 'settings'];
+
+export function sanitizeNavPrefs(
+  prefs: Partial<NavPreferences> | undefined,
+  allTabs: readonly ActiveTab[]
+): NavPreferences {
+  const validSet = new Set<ActiveTab>(allTabs);
+  const rawOrder = Array.isArray(prefs?.order) ? prefs.order : [];
+  const seen = new Set<ActiveTab>();
+  const order: ActiveTab[] = [];
+  for (const tab of rawOrder) {
+    if (validSet.has(tab) && !seen.has(tab)) {
+      order.push(tab);
+      seen.add(tab);
+    }
+  }
+  for (const tab of allTabs) {
+    if (!seen.has(tab)) {
+      order.push(tab);
+      seen.add(tab);
+    }
+  }
+  const hiddenSet = new Set<ActiveTab>(
+    Array.isArray(prefs?.hidden)
+      ? prefs.hidden.filter((t) => validSet.has(t) && !LOCKED_VISIBLE_TABS.includes(t))
+      : []
+  );
+  return { order, hidden: Array.from(hiddenSet) };
+}
+
+export interface GlobalSearchResult {
+  id: string;
+  tab: ActiveTab;
+  group: 'Navigasi' | 'Menu' | 'Stok' | 'Order' | 'Prep' | 'Tim' | 'Supplier';
+  title: string;
+  subtitle: string;
+}
+
+export function searchGlobalEntities(
+  rawQuery: string,
+  sources: {
+    recipes: Recipe[];
+    stockItems: StockItem[];
+    orders: KitchenOrder[];
+    prepTasks: PrepTask[];
+    staffMembers: StaffMember[];
+    suppliers: Supplier[];
+    navItems: { id: ActiveTab; label: string }[];
+  },
+  limit = 24
+): GlobalSearchResult[] {
+  const q = rawQuery.trim().toLowerCase();
+  const results: GlobalSearchResult[] = [];
+
+  if (!q) {
+    return sources.navItems.slice(0, 8).map((n) => ({
+      id: `nav-${n.id}`,
+      tab: n.id,
+      group: 'Navigasi',
+      title: n.label,
+      subtitle: 'Lompat cepat ke halaman',
+    }));
+  }
+
+  const push = (item: GlobalSearchResult) => {
+    if (results.length < limit) results.push(item);
+  };
+
+  for (const n of sources.navItems) {
+    if (n.label.toLowerCase().includes(q) || n.id.toLowerCase().includes(q)) {
+      push({ id: `nav-${n.id}`, tab: n.id, group: 'Navigasi', title: n.label, subtitle: 'Buka halaman' });
+    }
+  }
+  for (const r of sources.recipes) {
+    if (r.name.toLowerCase().includes(q) || r.category.toLowerCase().includes(q)) {
+      push({
+        id: `rec-${r.id}`,
+        tab: 'pos',
+        group: 'Menu',
+        title: r.name,
+        subtitle: `${r.category} · ${formatRupiah(r.price)}${r.available === false ? ' · Habis' : ''}`,
+      });
+    }
+  }
+  for (const s of sources.stockItems) {
+    if (s.name.toLowerCase().includes(q) || s.storage.toLowerCase().includes(q)) {
+      push({
+        id: `stk-${s.id}`,
+        tab: 'stock',
+        group: 'Stok',
+        title: s.name,
+        subtitle: `${s.quantity} ${s.unit} · ${s.storage}`,
+      });
+    }
+  }
+  for (const o of sources.orders) {
+    if (
+      o.orderCode.toLowerCase().includes(q) ||
+      o.tableNumber.toLowerCase().includes(q) ||
+      o.customerName.toLowerCase().includes(q) ||
+      o.items.some((i) => i.name.toLowerCase().includes(q))
+    ) {
+      push({
+        id: `ord-${o.id}`,
+        tab: 'kds',
+        group: 'Order',
+        title: `${o.orderCode} · ${o.tableNumber}`,
+        subtitle: `${o.customerName} · ${formatRupiah(o.totalAmount)}`,
+      });
+    }
+  }
+  for (const p of sources.prepTasks) {
+    if (p.title.toLowerCase().includes(q) || p.assigneeName.toLowerCase().includes(q)) {
+      push({
+        id: `prep-${p.id}`,
+        tab: 'prep',
+        group: 'Prep',
+        title: p.title,
+        subtitle: `${p.assigneeName} · Deadline ${p.deadline}`,
+      });
+    }
+  }
+  for (const m of sources.staffMembers) {
+    if (m.name.toLowerCase().includes(q) || m.shift.toLowerCase().includes(q) || m.role.toLowerCase().includes(q)) {
+      push({
+        id: `mbr-${m.id}`,
+        tab: 'team',
+        group: 'Tim',
+        title: m.name,
+        subtitle: `Shift ${m.shift} · ${m.shiftHours}`,
+      });
+    }
+  }
+  for (const sp of sources.suppliers) {
+    if (
+      sp.name.toLowerCase().includes(q) ||
+      sp.category.toLowerCase().includes(q) ||
+      sp.phone.toLowerCase().includes(q)
+    ) {
+      push({
+        id: `sup-${sp.id}`,
+        tab: 'suppliers',
+        group: 'Supplier',
+        title: sp.name,
+        subtitle: `${sp.category} · +${sp.phone}`,
+      });
+    }
+  }
+
+  return results;
+}
+
+export interface BackupSummary {
+  recipes: number;
+  stockItems: number;
+  orders: number;
+  prepTasks: number;
+  suppliers: number;
+  purchaseLogs: number;
+  staffMembers: number;
+  expenses: number;
+  wastes: number;
+  exportedAt?: string;
+  appName?: string;
+}
+
+export interface BackupValidationResult {
+  valid: boolean;
+  error?: string;
+  summary?: BackupSummary;
+  data?: Record<string, unknown>;
+}
+
+export function validateBackupPayload(rawText: string): BackupValidationResult {
+  if (!rawText || !rawText.trim()) {
+    return { valid: false, error: 'File backup kosong.' };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { valid: false, error: 'Format file bukan JSON yang valid.' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { valid: false, error: 'Struktur backup tidak dikenali.' };
+  }
+
+  const root = parsed as Record<string, unknown>;
+  const dataObj =
+    root.data && typeof root.data === 'object' && !Array.isArray(root.data)
+      ? (root.data as Record<string, unknown>)
+      : root;
+
+  const requiredArrays = ['stockItems', 'orders', 'prepTasks'] as const;
+  for (const key of requiredArrays) {
+    if (!Array.isArray(dataObj[key])) {
+      return {
+        valid: false,
+        error: `Koleksi wajib "${key}" tidak ditemukan atau rusak di file backup.`,
+      };
+    }
+  }
+
+  const optionalArrays = [
+    'recipes',
+    'attendance',
+    'wastes',
+    'expenses',
+    'salesHistory',
+    'staffMembers',
+    'waContacts',
+    'checklists',
+    'handoverNotes',
+    'activityLogs',
+    'suppliers',
+    'purchaseLogs',
+  ] as const;
+
+  for (const key of optionalArrays) {
+    if (dataObj[key] !== undefined && !Array.isArray(dataObj[key])) {
+      return {
+        valid: false,
+        error: `Koleksi "${key}" seharusnya berupa daftar (array).`,
+      };
+    }
+  }
+
+  const count = (key: string) => (Array.isArray(dataObj[key]) ? (dataObj[key] as unknown[]).length : 0);
+  const brandingObj =
+    dataObj.branding && typeof dataObj.branding === 'object'
+      ? (dataObj.branding as Record<string, unknown>)
+      : undefined;
+
+  return {
+    valid: true,
+    data: dataObj,
+    summary: {
+      recipes: count('recipes'),
+      stockItems: count('stockItems'),
+      orders: count('orders'),
+      prepTasks: count('prepTasks'),
+      suppliers: count('suppliers'),
+      purchaseLogs: count('purchaseLogs'),
+      staffMembers: count('staffMembers'),
+      expenses: count('expenses'),
+      wastes: count('wastes'),
+      exportedAt: typeof root.exportedAt === 'string' ? root.exportedAt : undefined,
+      appName: typeof brandingObj?.appName === 'string' ? brandingObj.appName : undefined,
+    },
+  };
+}
+

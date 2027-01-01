@@ -145,3 +145,110 @@ test('calculateDailySummary totals today orders, revenue, expenses, and waste lo
   assert.equal(summary.totalWasteLoss, 26400);
   assert.equal(summary.estimatedProfit, -20400);
 });
+
+import {
+  buildReceiptText,
+  calculatePosTotals,
+  renderWaTemplate,
+  sanitizeNavPrefs,
+  searchGlobalEntities,
+  validateBackupPayload,
+} from './kitchenLogic.ts';
+import {
+  ALL_NAV_TABS,
+  DEFAULT_BRANDING,
+  createSeedPrepTasks,
+  createSeedStaffMembers,
+  createSeedSuppliers,
+} from '../data/seedData.ts';
+
+test('calculatePosTotals computes subtotal, discount, total, change, and shortage accurately', () => {
+  const paidEnough = calculatePosTotals(
+    [
+      { unitPrice: 32000, quantity: 2 },
+      { unitPrice: 12000, quantity: 1 },
+    ],
+    6000,
+    100000
+  );
+  assert.equal(paidEnough.subtotal, 76000);
+  assert.equal(paidEnough.discount, 6000);
+  assert.equal(paidEnough.total, 70000);
+  assert.equal(paidEnough.change, 30000);
+  assert.equal(paidEnough.shortage, 0);
+  assert.equal(paidEnough.isPaidEnough, true);
+
+  const notEnough = calculatePosTotals([{ unitPrice: 50000, quantity: 1 }], 0, 20000);
+  assert.equal(notEnough.change, 0);
+  assert.equal(notEnough.shortage, 30000);
+  assert.equal(notEnough.isPaidEnough, false);
+});
+
+test('renderWaTemplate and buildReceiptText interpolate placeholders cleanly', () => {
+  const rendered = renderWaTemplate('Halo {{nama}}, total {{total}} ({{missing}})', {
+    nama: 'Rina',
+    total: 'Rp 50.000',
+  });
+  assert.equal(rendered, 'Halo Rina, total Rp 50.000 ()');
+
+  const receipt = buildReceiptText(createSeedOrders()[0], {
+    ...DEFAULT_BRANDING,
+    appName: 'Bistro Y2K',
+  });
+  assert.ok(receipt.includes('Bistro Y2K'));
+  assert.ok(receipt.includes('#041'));
+  assert.ok(receipt.includes('Rp 108.000'));
+});
+
+test('sanitizeNavPrefs keeps dashboard and settings visible and includes all tabs', () => {
+  const clean = sanitizeNavPrefs(
+    { order: ['pos', 'kds'], hidden: ['dashboard', 'settings', 'guide'] },
+    ALL_NAV_TABS
+  );
+  assert.equal(clean.order[0], 'pos');
+  assert.equal(clean.order[1], 'kds');
+  assert.equal(clean.order.length, ALL_NAV_TABS.length);
+  assert.equal(clean.hidden.includes('dashboard'), false);
+  assert.equal(clean.hidden.includes('settings'), false);
+  assert.equal(clean.hidden.includes('guide'), true);
+});
+
+test('searchGlobalEntities matches across menu, stock, team, and suppliers', () => {
+  const results = searchGlobalEntities('ayam', {
+    recipes: SEED_RECIPES,
+    stockItems: createSeedStock(),
+    orders: createSeedOrders(),
+    prepTasks: createSeedPrepTasks(),
+    staffMembers: createSeedStaffMembers(),
+    suppliers: createSeedSuppliers(),
+    navItems: [{ id: 'pos', label: 'Menu & Kasir' }],
+  });
+  const groups = new Set(results.map((r) => r.group));
+  assert.ok(groups.has('Menu'));
+  assert.ok(groups.has('Stok'));
+  assert.ok(groups.has('Supplier'));
+});
+
+test('validateBackupPayload rejects malformed JSON and summarizes valid backups', () => {
+  assert.equal(validateBackupPayload('not-json').valid, false);
+  assert.equal(validateBackupPayload(JSON.stringify({ hello: 'world' })).valid, false);
+
+  const valid = validateBackupPayload(
+    JSON.stringify({
+      exportedAt: '2027-01-01T00:00:00.000Z',
+      data: {
+        branding: { appName: 'Kafe Santuy' },
+        stockItems: createSeedStock(),
+        orders: createSeedOrders(),
+        prepTasks: createSeedPrepTasks(),
+        recipes: SEED_RECIPES,
+        suppliers: createSeedSuppliers(),
+      },
+    })
+  );
+  assert.equal(valid.valid, true);
+  assert.equal(valid.summary?.appName, 'Kafe Santuy');
+  assert.equal(valid.summary?.recipes, SEED_RECIPES.length);
+  assert.equal(valid.summary?.suppliers, 3);
+});
+
