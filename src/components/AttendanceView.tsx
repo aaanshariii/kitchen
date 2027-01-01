@@ -6,15 +6,20 @@ import {
   CheckCircle2,
   Download,
   MapPin,
+  Pencil,
   Printer,
   ShieldAlert,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type { AttendanceRecord, KitchenConfig, StaffProfile } from '../types/kitchen';
 import {
   calculateShiftLateness,
   downloadCsvFile,
+  getActiveShiftLabel,
   isWithinGeofence,
 } from '../utils/kitchenLogic';
+import { canManageKitchen } from '../utils/pinAuth';
 import { getTodayStr } from '../data/seedData';
 import { speakIndonesian } from '../utils/sound';
 
@@ -24,6 +29,8 @@ interface AttendanceViewProps {
   onUpdateConfig: (next: KitchenConfig) => void;
   records: AttendanceRecord[];
   onAddRecord: (rec: AttendanceRecord) => void;
+  onUpdateRecord: (rec: AttendanceRecord) => void;
+  onDeleteRecord: (id: string) => void;
   onCheckOut: (recordId: string) => void;
 }
 
@@ -33,6 +40,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   onUpdateConfig,
   records,
   onAddRecord,
+  onUpdateRecord,
+  onDeleteRecord,
   onCheckOut,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -41,6 +50,8 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const mapRef = useRef<L.Map | null>(null);
   const circleRef = useRef<L.Circle | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const configRef = useRef<KitchenConfig>(config);
+  configRef.current = config;
 
   const [cameraActive, setCameraActive] = useState(false);
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
@@ -52,7 +63,15 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
   const [radiusInput, setRadiusInput] = useState<number>(config.radiusMeters);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
 
-  const canEditMap = user.role === 'head_chef' || user.role === 'owner';
+  const [editingRec, setEditingRec] = useState<AttendanceRecord | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editStaffName, setEditStaffName] = useState('');
+  const [editCheckIn, setEditCheckIn] = useState('');
+  const [editCheckOut, setEditCheckOut] = useState('');
+  const [editLate, setEditLate] = useState('0');
+  const [editStatus, setEditStatus] = useState<AttendanceRecord['status']>('hadir');
+
+  const canManage = canManageKitchen(user.role);
 
   // Init Leaflet map for kitchen geofencing
   useEffect(() => {
@@ -69,29 +88,29 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
     const icon = L.divIcon({
       className: 'custom-kitchen-pin',
-      html: `<div style="width:28px;height:28px;border-radius:50%;background:#15803d;border:3px solid white;box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>`,
+      html: `<div style="width:28px;height:28px;border-radius:50%;background:#10b981;border:3px solid white;box-shadow:0 3px 10px rgba(16,185,129,0.5);"></div>`,
       iconSize: [28, 28],
       iconAnchor: [14, 14],
     });
 
     const marker = L.marker([config.lat, config.lng], {
       icon,
-      draggable: canEditMap,
+      draggable: canManage,
     }).addTo(map);
 
     const circle = L.circle([config.lat, config.lng], {
       radius: config.radiusMeters,
-      color: '#15803d',
-      fillColor: '#22c55e',
-      fillOpacity: 0.16,
+      color: '#059669',
+      fillColor: '#34d399',
+      fillOpacity: 0.18,
       weight: 2,
     }).addTo(map);
 
-    if (canEditMap) {
+    if (canManage) {
       marker.on('dragend', () => {
         const pos = marker.getLatLng();
         circle.setLatLng(pos);
-        onUpdateConfig({ ...config, lat: pos.lat, lng: pos.lng });
+        onUpdateConfig({ ...configRef.current, lat: pos.lat, lng: pos.lng });
       });
     }
 
@@ -99,11 +118,19 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     markerRef.current = marker;
     circleRef.current = circle;
 
+    const resizeTimer = window.setTimeout(() => {
+      map.invalidateSize();
+    }, 250);
+    const onResize = () => map.invalidateSize();
+    window.addEventListener('resize', onResize);
+
     return () => {
+      window.clearTimeout(resizeTimer);
+      window.removeEventListener('resize', onResize);
       map.remove();
       mapRef.current = null;
     };
-  }, [canEditMap]);
+  }, [canManage]);
 
   useEffect(() => {
     if (circleRef.current) {
@@ -111,6 +138,24 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     }
     setRadiusInput(config.radiusMeters);
   }, [config.radiusMeters]);
+
+  useEffect(() => {
+    if (!editingRec) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditingRec(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingRec]);
+
+  useEffect(() => {
+    if (cameraActive && !photoDataUrl && videoRef.current && streamRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+      }
+      videoRef.current.play().catch(() => {});
+    }
+  }, [cameraActive, photoDataUrl]);
 
   useEffect(() => {
     return () => {
@@ -124,20 +169,28 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     setPermissionError(null);
     setFeedback(null);
     try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setPermissionError(
+          'Browser ini belum support kamera langsung. Coba buka pakai Chrome/Safari terbaru lewat link HTTPS ya.'
+        );
+      } else {
+        if (streamRef.current) {
+          streamRef.current.getTracks().forEach((t) => t.stop());
+        }
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user' },
           audio: false,
         });
         streamRef.current = stream;
+        setCameraActive(true);
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
         }
-        setCameraActive(true);
       }
     } catch {
       setPermissionError(
-        'Kamera belum diizinkan oleh browser. Tekan tombol gembok di samping alamat web Chrome lalu pilih Izinkan Kamera & Lokasi.'
+        'Kamera belum dikasih izin nih. Tap ikon gembok di samping alamat web Chrome lalu pilih Izinkan Kamera & Lokasi.'
       );
     }
 
@@ -158,18 +211,18 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           if (!check.within) {
             setFeedback({
               tone: 'warn',
-              text: `Kamu di luar area dapur (${check.distanceMeters} meter dari titik resto, batas ${config.radiusMeters}m).`,
+              text: `Waduh, kamu di luar zona dapur (${check.distanceMeters}m dari titik resto, batas ${config.radiusMeters}m).`,
             });
           } else {
             setFeedback({
               tone: 'ok',
-              text: `Lokasi cocok di area dapur (${check.distanceMeters} meter dari titik resto).`,
+              text: `Mantap! Lokasi pas di area dapur (${check.distanceMeters}m dari titik resto).`,
             });
           }
         },
         () => {
           setPermissionError(
-            'Lokasi GPS belum diizinkan atau sinyal lemah. Aktifkan Lokasi di HP / Chrome lalu tekan coba lagi.'
+            'Lokasi GPS belum kebaca atau izinnya mati. Nyalain Lokasi di HP / Chrome terus coba lagi ya.'
           );
         },
         { enableHighAccuracy: true, timeout: 8000 }
@@ -186,29 +239,32 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     setWithinArea(check.within);
     setFeedback({
       tone: 'ok',
-      text: `Simulasi lokasi di area dapur (${check.distanceMeters} meter dari titik resto).`,
+      text: `Simulasi lokasi aktif di area dapur (${check.distanceMeters}m dari titik resto).`,
     });
   };
 
-  const capturePhoto = () => {
+  const capturePhoto = (): string | null => {
     const video = videoRef.current;
-    if (!video || !video.videoWidth) return;
+    if (!video || !video.videoWidth) return null;
     const canvas = document.createElement('canvas');
     canvas.width = 320;
     canvas.height = 240;
     const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      setPhotoDataUrl(canvas.toDataURL('image/jpeg', 0.72));
-    }
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    setPhotoDataUrl(dataUrl);
+    return dataUrl;
   };
 
   const handleCheckIn = () => {
-    if (cameraActive && !photoDataUrl) {
-      capturePhoto();
+    let finalPhoto = photoDataUrl;
+    if (cameraActive && !finalPhoto) {
+      finalPhoto = capturePhoto();
     }
     const now = new Date();
     const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const activeShift = getActiveShiftLabel(now.getHours());
     const lateMinutes = calculateShiftLateness(hhmm, config.shiftStart);
     const distance = gpsDistance ?? 25;
     const inside = withinArea ?? true;
@@ -223,33 +279,57 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       staffName: user.name,
       staffRole: user.role,
       date: getTodayStr(),
-      shiftName: `Shift Pagi ${config.shiftStart} - ${config.shiftEnd}`,
+      shiftName: `${activeShift.name} ${activeShift.range}`,
       checkInTime: hhmm,
       lateMinutes,
       distanceMeters: distance,
       withinArea: inside,
       status,
-      photoDataUrl: photoDataUrl || undefined,
+      photoDataUrl: finalPhoto || undefined,
     };
 
     onAddRecord(newRecord);
     if (!inside) {
       setFeedback({
         tone: 'warn',
-        text: `Kamu di luar area dapur (${distance}m). Absen tetap tercatat sebagai peringatan untuk Head Chef.`,
+        text: `Kamu di luar area dapur (${distance}m). Absen tetap kecatat sebagai warning buat Head Chef.`,
       });
     } else if (lateMinutes > 0) {
       setFeedback({
         tone: 'warn',
-        text: `Absen tercatat pukul ${hhmm}. Terlambat ${lateMinutes} menit.`,
+        text: `Absen masuk kecatat jam ${hhmm} (${activeShift.name}). Telat ${lateMinutes} menit, gaskeun fokus!`,
       });
     } else {
       setFeedback({
         tone: 'ok',
-        text: `Hadir, ${user.name}! Absen masuk berhasil pukul ${hhmm}.`,
+        text: `Slay, ${user.name}! Absen masuk sukses jam ${hhmm} (${activeShift.name}).`,
       });
     }
     speakIndonesian(inside ? `Hadir, ${user.name}` : `Peringatan, di luar area dapur`);
+  };
+
+  const openEditRecord = (rec: AttendanceRecord) => {
+    setEditingRec(rec);
+    setEditStaffName(rec.staffName);
+    setEditCheckIn(rec.checkInTime);
+    setEditCheckOut(rec.checkOutTime || '');
+    setEditLate(String(rec.lateMinutes));
+    setEditStatus(rec.status);
+  };
+
+  const handleSaveEditRecord = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRec) return;
+    onUpdateRecord({
+      ...editingRec,
+      staffName: editStaffName.trim() || editingRec.staffName,
+      checkInTime: editCheckIn.trim() || editingRec.checkInTime,
+      checkOutTime: editCheckOut.trim() || undefined,
+      lateMinutes: Math.max(0, parseInt(editLate, 10) || 0),
+      status: editStatus,
+      withinArea: editStatus !== 'luar_area',
+    });
+    setEditingRec(null);
   };
 
   const todayStr = getTodayStr();
@@ -277,24 +357,26 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-extrabold text-slate-900">Absen Shift + GPS + Kamera</h1>
-          <p className="text-base text-slate-600 mt-1">
-            Radius dapur {config.radiusMeters} meter · Shift {config.shiftStart} - {config.shiftEnd}
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff] tracking-tight">
+            Absen Shift & Selfie GPS
+          </h1>
+          <p className="text-base text-[#5e527a] dark:text-[#b9afd4] mt-1 tabular-nums">
+            Zona aman {config.radiusMeters} meter · Shift {config.shiftStart} – {config.shiftEnd}
           </p>
         </div>
         <div className="flex flex-wrap gap-2 no-print">
           <button
             type="button"
             onClick={handleExportCsv}
-            className="min-h-[48px] px-4 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 font-bold text-sm text-slate-800 inline-flex items-center gap-2"
+            className="min-h-[46px] px-4 rounded-2xl bg-white/90 dark:bg-[#221b38] border border-[#e3dbf5] dark:border-[#342a54] hover:border-[#7c3aed]/50 font-bold text-sm text-[#1f1735] dark:text-[#f5f2ff] inline-flex items-center gap-2 transition"
           >
             <Download className="w-4 h-4" />
-            Download Excel
+            Export Excel
           </button>
           <button
             type="button"
             onClick={() => window.print()}
-            className="min-h-[48px] px-4 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 font-bold text-sm text-slate-800 inline-flex items-center gap-2"
+            className="min-h-[46px] px-4 rounded-2xl bg-white/90 dark:bg-[#221b38] border border-[#e3dbf5] dark:border-[#342a54] hover:border-[#7c3aed]/50 font-bold text-sm text-[#1f1735] dark:text-[#f5f2ff] inline-flex items-center gap-2 transition"
           >
             <Printer className="w-4 h-4" />
             Cetak PDF
@@ -303,34 +385,41 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       </div>
 
       {permissionError && (
-        <div className="rounded-3xl bg-red-50 border border-red-200 p-5 space-y-3">
+        <div className="rounded-3xl bg-gradient-to-br from-[#ffe2ea] to-[#ffd2df] dark:from-[#3d1729] dark:to-[#4f1d34] border border-[#f9b6cb] dark:border-[#732f4f] p-5 space-y-3">
           <div className="flex items-start gap-3">
-            <ShieldAlert className="w-7 h-7 text-red-700 shrink-0 mt-0.5" />
+            <ShieldAlert className="w-7 h-7 text-[#be123c] dark:text-[#fda4af] shrink-0 mt-0.5" />
             <div>
-              <h2 className="text-lg font-bold text-red-900">Izin Kamera / Lokasi Ditolak</h2>
-              <p className="text-base text-red-800 mt-1">{permissionError}</p>
-              <ol className="mt-2 text-sm text-red-900 list-decimal list-inside space-y-1">
-                <li>Klik ikon gembok / setelan di sebelah kiri alamat website Chrome.</li>
-                <li>Ubah <strong>Kamera</strong> dan <strong>Lokasi</strong> menjadi <strong>Izinkan</strong>.</li>
-                <li>Tekan tombol besar di bawah untuk mencoba kembali.</li>
+              <h2 className="font-display text-lg font-bold text-[#7f1030] dark:text-[#ffe4ea]">
+                Izin Kamera / Lokasi Belum Nyala
+              </h2>
+              <p className="text-sm sm:text-base text-[#9f1239] dark:text-[#fecdd8] mt-1">
+                {permissionError}
+              </p>
+              <ol className="mt-2 text-sm text-[#881337] dark:text-[#ffd6e0] list-decimal list-inside space-y-1">
+                <li>Tap ikon gembok / setelan di kiri alamat website Chrome.</li>
+                <li>
+                  Ubah <strong>Kamera</strong> dan <strong>Lokasi</strong> jadi{' '}
+                  <strong>Izinkan</strong>.
+                </li>
+                <li>Tap tombol di bawah buat coba ulang.</li>
               </ol>
             </div>
           </div>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-2.5">
             <button
               type="button"
               onClick={requestCameraAndGps}
-              className="min-h-[48px] px-5 rounded-xl bg-red-700 hover:bg-red-800 text-white font-bold text-base inline-flex items-center gap-2"
+              className="min-h-[48px] px-5 rounded-2xl bg-[#be123c] hover:bg-[#9f1239] text-white font-bold text-sm inline-flex items-center gap-2"
             >
-              <Camera className="w-5 h-5" />
-              IZINKAN LOKASI & KAMERA
+              <Camera className="w-4 h-4" />
+              Izinkan Lokasi & Kamera
             </button>
             <button
               type="button"
               onClick={simulateAtKitchen}
-              className="min-h-[48px] px-5 rounded-xl bg-white border border-red-300 text-red-800 font-bold text-base"
+              className="min-h-[48px] px-5 rounded-2xl bg-white/90 dark:bg-[#2a1524] border border-[#f4a4be] dark:border-[#732f4f] text-[#9f1239] dark:text-[#fecdd8] font-bold text-sm"
             >
-              Uji Lokasi Dapur
+              Coba Simulasi Dapur
             </button>
           </div>
         </div>
@@ -338,16 +427,16 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
       {feedback && (
         <div
-          className={`rounded-2xl border p-4 text-base font-semibold flex items-center gap-3 ${
+          className={`rounded-2xl border p-4 text-sm sm:text-base font-semibold flex items-center gap-3 ${
             feedback.tone === 'ok'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-amber-50 border-amber-200 text-amber-900'
+              ? 'bg-gradient-to-r from-[#ddf8ee] to-[#c4f0df] dark:from-[#0e352b] dark:to-[#134639] border-[#a9e8cf] dark:border-[#1f6b56] text-[#065f46] dark:text-[#a7f3d0]'
+              : 'bg-gradient-to-r from-[#ffe8dc] to-[#ffd8c2] dark:from-[#3d2116] dark:to-[#4d2a1b] border-[#f9c6aa] dark:border-[#703d27] text-[#9a3412] dark:text-[#fed7aa]'
           }`}
         >
           {feedback.tone === 'ok' ? (
-            <CheckCircle2 className="w-6 h-6 text-emerald-700 shrink-0" />
+            <CheckCircle2 className="w-6 h-6 shrink-0" />
           ) : (
-            <AlertTriangle className="w-6 h-6 text-amber-700 shrink-0" />
+            <AlertTriangle className="w-6 h-6 shrink-0" />
           )}
           <span>{feedback.text}</span>
         </div>
@@ -355,9 +444,17 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Camera + Check In Card */}
-        <section className="bg-white rounded-3xl border border-slate-200 p-6 space-y-5">
-          <h2 className="text-xl font-bold text-slate-900">1. Foto Wajah & Absen</h2>
-          <div className="relative aspect-[4/3] rounded-2xl bg-slate-100 overflow-hidden border border-slate-200 flex items-center justify-center">
+        <section className="y2k-card p-6 space-y-5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-xl font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+              1. Selfie Check-In
+            </h2>
+            <span className="text-xs font-bold text-[#059669] dark:text-[#6ee7b7]">
+              Matcha Check
+            </span>
+          </div>
+
+          <div className="relative aspect-[4/3] rounded-2xl bg-gradient-to-br from-[#ddf8ee] via-[#f2ecff] to-[#def0ff] dark:from-[#122b25] dark:via-[#1e1834] dark:to-[#15253d] overflow-hidden border border-[#d6cef0] dark:border-[#342a54] flex items-center justify-center">
             {photoDataUrl ? (
               <img
                 src={photoDataUrl}
@@ -375,12 +472,14 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             )}
             {!cameraActive && !photoDataUrl && (
               <div className="text-center p-6">
-                <Camera className="w-12 h-12 text-slate-400 mx-auto" />
-                <p className="mt-2 text-base font-semibold text-slate-600">
-                  Kamera belum dinyalakan
+                <div className="w-16 h-16 rounded-2xl bg-white/80 dark:bg-[#241d3c] border border-[#dfd7f2] dark:border-[#3a2f5c] mx-auto flex items-center justify-center">
+                  <Camera className="w-8 h-8 text-[#059669] dark:text-[#6ee7b7]" />
+                </div>
+                <p className="mt-3 text-base font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+                  Kamera masih standby nih
                 </p>
-                <p className="text-sm text-slate-500 mt-1">
-                  Tekan tombol di bawah untuk mengambil foto wajah & lokasi GPS
+                <p className="text-sm text-[#5e527a] dark:text-[#b9afd4] mt-1">
+                  Tap tombol di bawah buat ambil selfie & deteksi GPS otomatis
                 </p>
               </div>
             )}
@@ -390,28 +489,42 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             <button
               type="button"
               onClick={requestCameraAndGps}
-              className="min-h-[52px] px-4 rounded-2xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-base inline-flex items-center justify-center gap-2 transition"
+              className="min-h-[50px] px-4 rounded-2xl bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] hover:brightness-105 text-white font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2 transition shadow-md shadow-[#7c3aed]/20"
             >
               <MapPin className="w-5 h-5" />
               <span>Buka Kamera & GPS</span>
             </button>
-            {cameraActive && (
+            {photoDataUrl ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoDataUrl(null);
+                  if (!cameraActive) {
+                    requestCameraAndGps();
+                  }
+                }}
+                className="min-h-[50px] px-4 rounded-2xl border border-[#dfd7f2] dark:border-[#3a2f5c] bg-white dark:bg-[#221b38] hover:border-[#7c3aed]/50 text-[#1f1735] dark:text-[#f5f2ff] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2"
+              >
+                <Camera className="w-5 h-5" />
+                <span>Foto Ulang</span>
+              </button>
+            ) : cameraActive ? (
               <button
                 type="button"
                 onClick={capturePhoto}
-                className="min-h-[52px] px-4 rounded-2xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 font-bold text-base inline-flex items-center justify-center gap-2"
+                className="min-h-[50px] px-4 rounded-2xl border border-[#dfd7f2] dark:border-[#3a2f5c] bg-white dark:bg-[#221b38] hover:border-[#7c3aed]/50 text-[#1f1735] dark:text-[#f5f2ff] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2"
               >
                 <Camera className="w-5 h-5" />
-                <span>Ambil Foto Bukti</span>
+                <span>Jepret Selfie</span>
               </button>
-            )}
-            {!cameraActive && (
+            ) : null}
+            {!cameraActive && !photoDataUrl && (
               <button
                 type="button"
                 onClick={simulateAtKitchen}
-                className="min-h-[52px] px-4 rounded-2xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-base"
+                className="min-h-[50px] px-4 rounded-2xl border border-[#dfd7f2] dark:border-[#3a2f5c] bg-white dark:bg-[#221b38] hover:border-[#7c3aed]/50 text-[#473b66] dark:text-[#d8cef0] font-bold text-sm sm:text-base"
               >
-                Simulasi Titik Dapur
+                Simulasi di Dapur
               </button>
             )}
           </div>
@@ -420,46 +533,51 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
             <button
               type="button"
               onClick={handleCheckIn}
-              className="flex-1 min-h-[58px] rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-lg inline-flex items-center justify-center gap-2 transition"
+              className="flex-1 min-h-[56px] rounded-2xl bg-gradient-to-r from-[#059669] to-[#10b981] hover:brightness-105 text-white font-display font-extrabold text-base sm:text-lg inline-flex items-center justify-center gap-2 transition shadow-md shadow-[#10b981]/25"
             >
               <CheckCircle2 className="w-6 h-6" />
-              <span>ABSEN MASUK SEKARANG</span>
+              <span>Gaskan Absen Masuk</span>
             </button>
             {activeTodayRecord && !activeTodayRecord.checkOutTime && (
               <button
                 type="button"
                 onClick={() => onCheckOut(activeTodayRecord.id)}
-                className="min-h-[58px] px-5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base"
+                className="min-h-[56px] px-5 rounded-2xl bg-[#1f1735] dark:bg-[#f5f2ff] hover:opacity-90 text-white dark:text-[#1f1735] font-bold text-sm sm:text-base transition"
               >
                 Absen Pulang
               </button>
             )}
           </div>
 
-          <p className="text-sm text-slate-500 tabular-nums">
+          <p className="text-xs sm:text-sm text-[#6b5f87] dark:text-[#9f93be] tabular-nums">
             Status GPS:{' '}
             {gpsCoords
               ? `${gpsCoords.lat.toFixed(5)}, ${gpsCoords.lng.toFixed(5)} · Jarak ${gpsDistance}m`
-              : 'Belum diambil (bisa tekan Buka Kamera & GPS)'}
+              : 'Belum ke-detect (tap Buka Kamera & GPS atau Simulasi)'}
           </p>
         </section>
 
         {/* Geofencing Map Card */}
-        <section className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+        <section className="y2k-card p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xl font-bold text-slate-900">2. Peta Area Dapur (Geofencing)</h2>
-            <span className="text-sm font-semibold text-emerald-700 tabular-nums">
+            <h2 className="font-display text-xl font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+              2. Peta Zona Dapur
+            </h2>
+            <span className="text-sm font-bold text-[#059669] dark:text-[#6ee7b7] tabular-nums">
               Radius {config.radiusMeters}m
             </span>
           </div>
           <div
             ref={mapContainerRef}
-            className="w-full h-72 rounded-2xl overflow-hidden border border-slate-200 z-10"
+            className="w-full h-72 rounded-2xl overflow-hidden border border-[#dfd7f2] dark:border-[#342a54] z-10"
           />
-          {canEditMap ? (
+          {canManage ? (
             <div className="space-y-2">
-              <label htmlFor="radius-range" className="block text-sm font-semibold text-slate-700">
-                Geser pin hijau di peta untuk mengubah titik dapur. Atur radius ({radiusInput} meter):
+              <label
+                htmlFor="radius-range"
+                className="block text-sm font-semibold text-[#473b66] dark:text-[#c9bfe2]"
+              >
+                Geser pin hijau buat ubah titik dapur · Atur radius ({radiusInput} meter):
               </label>
               <div className="flex items-center gap-3">
                 <input
@@ -474,27 +592,33 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                     setRadiusInput(v);
                     onUpdateConfig({ ...config, radiusMeters: v });
                   }}
-                  className="flex-1 accent-emerald-700"
+                  className="flex-1 accent-[#7c3aed]"
                 />
-                <span className="font-mono font-bold text-slate-800 w-16 text-right tabular-nums">
+                <span className="font-mono font-bold text-[#1f1735] dark:text-[#f5f2ff] w-16 text-right tabular-nums">
                   {radiusInput}m
                 </span>
               </div>
             </div>
           ) : (
-            <p className="text-sm text-slate-600">
-              Titik lokasi dapur diatur oleh Head Chef / Owner. Absen di luar lingkaran hijau akan ditandai peringatan.
+            <p className="text-sm text-[#5e527a] dark:text-[#b9afd4]">
+              Titik lokasi dapur diatur sama Head Chef / Owner. Absen di luar lingkaran hijau bakal
+              otomatis ke-flag.
             </p>
           )}
         </section>
       </div>
 
       {/* Attendance History */}
-      <section className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
+      <section className="y2k-card p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <h2 className="text-xl font-bold text-slate-900">Rekap Kehadiran Staff</h2>
+          <h2 className="font-display text-xl font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+            Rekap Absen Tim
+          </h2>
           <div className="flex items-center gap-2 no-print">
-            <label htmlFor="att-date" className="text-sm font-semibold text-slate-700 whitespace-nowrap">
+            <label
+              htmlFor="att-date"
+              className="text-sm font-semibold text-[#5e527a] dark:text-[#b9afd4] whitespace-nowrap"
+            >
               Filter Tanggal:
             </label>
             <input
@@ -502,13 +626,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
               type="date"
               value={filterDate}
               onChange={(e) => setFilterDate(e.target.value)}
-              className="min-h-[44px] rounded-xl border border-slate-300 px-3 text-base"
+              className="min-h-[44px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3 text-sm"
             />
             {filterDate && (
               <button
                 type="button"
                 onClick={() => setFilterDate('')}
-                className="min-h-[44px] px-3 rounded-xl bg-slate-100 text-sm font-semibold text-slate-700"
+                className="min-h-[44px] px-3 rounded-xl bg-[#f1ecff] dark:bg-[#2a2146] text-sm font-bold text-[#5b2eff] dark:text-[#c4b5fd]"
               >
                 Semua
               </button>
@@ -517,56 +641,241 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[640px]">
+          <table className="w-full text-left border-collapse min-w-[700px]">
             <thead>
-              <tr className="border-b border-slate-200 text-sm text-slate-500">
-                <th className="py-3 pr-4 font-semibold">Tanggal</th>
-                <th className="py-3 pr-4 font-semibold">Nama Staff</th>
-                <th className="py-3 pr-4 font-semibold">Masuk / Pulang</th>
-                <th className="py-3 pr-4 font-semibold text-right">Telat</th>
-                <th className="py-3 pr-4 font-semibold text-right">Jarak GPS</th>
-                <th className="py-3 font-semibold text-right">Status</th>
+              <tr className="border-b border-[#ebe4fa] dark:border-[#2e254c] text-xs uppercase tracking-wide text-[#6b5f87] dark:text-[#9f93be]">
+                <th className="py-3 pr-4 font-bold">Tanggal</th>
+                <th className="py-3 pr-4 font-bold">Nama Kru</th>
+                <th className="py-3 pr-4 font-bold">Shift</th>
+                <th className="py-3 pr-4 font-bold">Masuk / Pulang</th>
+                <th className="py-3 pr-4 font-bold text-right">Telat</th>
+                <th className="py-3 pr-4 font-bold text-right">Status</th>
+                {canManage && <th className="py-3 font-bold text-right no-print">Aksi</th>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-base">
+            <tbody className="divide-y divide-[#f2ecff] dark:divide-[#261f40] text-sm sm:text-base">
               {filteredRecords.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-slate-500">
-                    Belum ada data absen untuk tanggal ini.
+                  <td
+                    colSpan={canManage ? 7 : 6}
+                    className="py-8 text-center text-[#6b5f87] dark:text-[#9f93be]"
+                  >
+                    Belum ada data absen di tanggal ini nih.
                   </td>
                 </tr>
               ) : (
-                filteredRecords.map((rec) => (
-                  <tr key={rec.id} className="hover:bg-slate-50">
-                    <td className="py-3.5 pr-4 tabular-nums text-slate-700">{rec.date}</td>
-                    <td className="py-3.5 pr-4 font-bold text-slate-900">{rec.staffName}</td>
-                    <td className="py-3.5 pr-4 font-mono tabular-nums text-slate-700">
-                      {rec.checkInTime} / {rec.checkOutTime || '—'}
-                    </td>
-                    <td className="py-3.5 pr-4 text-right tabular-nums text-slate-700">
-                      {rec.lateMinutes > 0 ? `${rec.lateMinutes} mnt` : '0 mnt'}
-                    </td>
-                    <td className="py-3.5 pr-4 text-right tabular-nums text-slate-700">
-                      {rec.distanceMeters} m
-                    </td>
-                    <td className="py-3.5 text-right font-bold">
-                      {rec.status === 'hadir' && (
-                        <span className="text-emerald-700">Hadir</span>
+                filteredRecords.map((rec) => {
+                  const isConfirming = confirmDeleteId === rec.id;
+                  return (
+                    <tr
+                      key={rec.id}
+                      className="hover:bg-[#f7f4ff] dark:hover:bg-[#201936] transition"
+                    >
+                      <td className="py-3.5 pr-4 tabular-nums text-[#5e527a] dark:text-[#b9afd4]">
+                        {rec.date}
+                      </td>
+                      <td className="py-3.5 pr-4 font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+                        {rec.staffName}
+                      </td>
+                      <td className="py-3.5 pr-4 text-xs sm:text-sm text-[#5e527a] dark:text-[#b9afd4]">
+                        {rec.shiftName}
+                      </td>
+                      <td className="py-3.5 pr-4 font-mono tabular-nums text-[#473b66] dark:text-[#c9bfe2]">
+                        {rec.checkInTime} / {rec.checkOutTime || '—'}
+                      </td>
+                      <td className="py-3.5 pr-4 text-right tabular-nums text-[#473b66] dark:text-[#c9bfe2]">
+                        {rec.lateMinutes > 0 ? `${rec.lateMinutes} mnt` : '0 mnt'}
+                      </td>
+                      <td className="py-3.5 pr-4 text-right font-bold">
+                        {rec.status === 'hadir' && (
+                          <span className="text-[#059669] dark:text-[#6ee7b7]">Hadir</span>
+                        )}
+                        {rec.status === 'telat' && (
+                          <span className="text-[#c2410c] dark:text-[#fdba74]">Telat</span>
+                        )}
+                        {rec.status === 'luar_area' && (
+                          <span className="text-[#be123c] dark:text-[#fda4af]">Di Luar Zona</span>
+                        )}
+                      </td>
+                      {canManage && (
+                        <td className="py-3.5 text-right no-print">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={`Edit absen ${rec.staffName}`}
+                              onClick={() => openEditRecord(rec)}
+                              className="w-9 h-9 rounded-xl bg-[#eee4ff] dark:bg-[#2b1d4a] text-[#5b2eff] dark:text-[#c4b5fd] flex items-center justify-center"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            {isConfirming ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteRecord(rec.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="min-h-[36px] px-2.5 rounded-xl bg-[#be123c] text-white text-xs font-bold"
+                                >
+                                  Hapus!
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="min-h-[36px] px-2 rounded-xl border border-[#dfd7f2] dark:border-[#342a54] text-xs font-bold text-[#5e527a] dark:text-[#b9afd4]"
+                                >
+                                  Batal
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`Hapus absen ${rec.staffName}`}
+                                onClick={() => setConfirmDeleteId(rec.id)}
+                                className="w-9 h-9 rounded-xl bg-[#ffe2ea] dark:bg-[#401528] text-[#be123c] dark:text-[#fda4af] flex items-center justify-center"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
                       )}
-                      {rec.status === 'telat' && (
-                        <span className="text-amber-700">Telat</span>
-                      )}
-                      {rec.status === 'luar_area' && (
-                        <span className="text-red-700">Di Luar Area</span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </section>
+
+      {editingRec && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingRec(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#18112b]/55 backdrop-blur-sm p-4"
+        >
+          <div className="w-full max-w-md bg-white dark:bg-[#1a142d] rounded-3xl border border-[#e3dbf5] dark:border-[#342a54] p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-2xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff]">
+                Edit Data Absen
+              </h2>
+              <button
+                type="button"
+                aria-label="Tutup"
+                onClick={() => setEditingRec(null)}
+                className="min-h-[44px] min-w-[44px] rounded-xl hover:bg-[#f3eeff] dark:hover:bg-[#2a2146] text-[#473b66] dark:text-[#c9bfe2] flex items-center justify-center"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditRecord} className="mt-4 space-y-4">
+              <div>
+                <label
+                  htmlFor="eatt-name"
+                  className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                >
+                  Nama Kru
+                </label>
+                <input
+                  id="eatt-name"
+                  required
+                  value={editStaffName}
+                  onChange={(e) => setEditStaffName(e.target.value)}
+                  className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="eatt-in"
+                    className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                  >
+                    Jam Masuk
+                  </label>
+                  <input
+                    id="eatt-in"
+                    type="time"
+                    value={editCheckIn}
+                    onChange={(e) => setEditCheckIn(e.target.value)}
+                    className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="eatt-out"
+                    className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                  >
+                    Jam Pulang
+                  </label>
+                  <input
+                    id="eatt-out"
+                    type="time"
+                    value={editCheckOut}
+                    onChange={(e) => setEditCheckOut(e.target.value)}
+                    className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="eatt-late"
+                    className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                  >
+                    Telat (Menit)
+                  </label>
+                  <input
+                    id="eatt-late"
+                    type="number"
+                    min="0"
+                    value={editLate}
+                    onChange={(e) => setEditLate(e.target.value)}
+                    className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="eatt-status"
+                    className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                  >
+                    Status
+                  </label>
+                  <select
+                    id="eatt-status"
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value as AttendanceRecord['status'])}
+                    className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
+                  >
+                    <option value="hadir">Hadir</option>
+                    <option value="telat">Telat</option>
+                    <option value="luar_area">Di Luar Zona</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingRec(null)}
+                  className="flex-1 min-h-[50px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] font-bold text-[#473b66] dark:text-[#c9bfe2]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[50px] rounded-xl bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] hover:brightness-105 text-white font-bold"
+                >
+                  Simpan Perubahan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

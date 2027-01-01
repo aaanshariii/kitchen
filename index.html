@@ -3,13 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Kitchen Helper — Web App Dapur Lengkap</title>
-    <meta name="description" content="Aplikasi web operasional dapur lengkap untuk HP, tablet dapur (KDS), dan laptop kasir: absen GPS & kamera, prep list, stok otomatis, resep SOP, antrean order real-time dengan alarm suara, food waste, dan laporan owner." />
-    <meta property="og:title" content="Kitchen Helper — Web App Dapur Lengkap" />
-    <meta property="og:description" content="Operasional dapur sederhana, tombol besar, real-time di HP, tablet dinding, dan laptop kasir." />
+    <title>Kitchen Helper — Web App Dapur Anti Chaos</title>
+    <meta name="description" content="Aplikasi web operasional dapur aesthetic buat tim Gen Z: absen GPS & kamera, prep list, stok otomatis, resep SOP, order real-time pakai alarm, food waste, dan laporan owner." />
+    <meta property="og:title" content="Kitchen Helper — Web App Dapur Anti Chaos" />
+    <meta property="og:description" content="Operasional dapur sat-set dari HP, tablet dinding, dan laptop kasir. Tema Soft Pastel Y2K dengan mode terang & gelap." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#15803d" />
+    <meta name="theme-color" content="#7c3aed" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -18,9 +18,18 @@
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      try {
+        if (localStorage.getItem('kitchen_helper_theme_v1') === 'dark') {
+          document.documentElement.classList.add('dark');
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute('content', '#0e0b1a');
+        }
+      } catch (e) {}
+    </script>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased">
+  <body class="bg-[#faf8ff] dark:bg-[#0e0b1a] text-[#1f1735] dark:text-[#f5f2ff] antialiased transition-colors duration-200">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,7 +1,9 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 @import "leaflet/dist/leaflet.css";
 
 @theme {
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
@@ -10,14 +12,65 @@
   html {
     font-family: var(--font-sans);
     font-size: 16px;
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: #faf8ff;
+    color: #1f1735;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  html.dark {
+    background-color: #0e0b1a;
+    color: #f5f2ff;
+    color-scheme: dark;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
   }
 
   button, a, input, select, textarea {
     font-family: inherit;
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #7c3aed;
+    outline-offset: 2px;
+  }
+}
+
+.y2k-canvas {
+  background-color: #faf8ff;
+  background-image:
+    radial-gradient(at 8% 6%, rgba(226, 209, 255, 0.55) 0px, transparent 42%),
+    radial-gradient(at 94% 12%, rgba(201, 242, 228, 0.48) 0px, transparent 40%),
+    radial-gradient(at 84% 92%, rgba(255, 217, 199, 0.45) 0px, transparent 42%),
+    radial-gradient(at 12% 88%, rgba(204, 229, 255, 0.42) 0px, transparent 42%);
+  background-attachment: fixed;
+}
+
+.dark .y2k-canvas {
+  background-color: #0e0b1a;
+  background-image:
+    radial-gradient(at 10% 8%, rgba(109, 40, 217, 0.24) 0px, transparent 44%),
+    radial-gradient(at 92% 14%, rgba(13, 148, 136, 0.16) 0px, transparent 42%),
+    radial-gradient(at 82% 90%, rgba(190, 24, 93, 0.16) 0px, transparent 42%),
+    radial-gradient(at 15% 88%, rgba(37, 99, 235, 0.16) 0px, transparent 44%);
+  background-attachment: fixed;
+}
+
+.y2k-card {
+  background-color: rgba(255, 255, 255, 0.92);
+  border: 1px solid #eae5f5;
+  box-shadow: 0 6px 24px -14px rgba(91, 46, 255, 0.18);
+}
+
+.dark .y2k-card {
+  background-color: rgba(24, 19, 41, 0.92);
+  border: 1px solid #2b2246;
+  box-shadow: 0 10px 30px -16px rgba(0, 0, 0, 0.55);
 }
 
 .tabular-nums {
@@ -30,12 +83,12 @@
 
 @keyframes kdsAlertPulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55);
-    border-color: #dc2626;
+    box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.52);
+    border-color: #e11d48;
   }
   50% {
-    box-shadow: 0 0 0 8px rgba(220, 38, 38, 0);
-    border-color: #ef4444;
+    box-shadow: 0 0 0 8px rgba(244, 63, 94, 0);
+    border-color: #fb7185;
   }
 }
 
@@ -43,17 +96,30 @@
   animation: kdsAlertPulse 1.6s ease-in-out infinite;
 }
 
-@keyframes kdsNewPulse {
+@keyframes kdsNewPulseLight {
   0%, 100% {
-    background-color: #eff6ff;
+    background-color: #eef4ff;
   }
   50% {
-    background-color: #dbeafe;
+    background-color: #dce9ff;
+  }
+}
+
+@keyframes kdsNewPulseDark {
+  0%, 100% {
+    background-color: rgba(30, 58, 138, 0.32);
+  }
+  50% {
+    background-color: rgba(37, 99, 235, 0.42);
   }
 }
 
 .kds-new-alert {
-  animation: kdsNewPulse 1.4s ease-in-out infinite;
+  animation: kdsNewPulseLight 1.4s ease-in-out infinite;
+}
+
+.dark .kds-new-alert {
+  animation: kdsNewPulseDark 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -61,6 +127,11 @@
   .kds-new-alert {
     animation: none;
   }
+}
+
+/* Soften Leaflet map controls slightly in dark mode for comfortable night shift viewing */
+.dark .leaflet-tile-pane {
+  filter: brightness(0.86) contrast(1.06) saturate(0.85);
 }
 
 @media print {
@@ -74,7 +145,10 @@
     margin: 0 !important;
     max-width: 100% !important;
   }
-  body {
+  body,
+  .y2k-canvas {
     background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
   }
 }

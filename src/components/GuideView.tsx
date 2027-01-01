@@ -6,49 +6,52 @@ import { playKitchenBell, speakIndonesian } from '../utils/sound';
 interface GuideViewProps {
   headChefPhone: string;
   onNavigate: (tab: ActiveTab) => void;
+  onOpenWaShare: (message: string, defaultPhone?: string) => void;
 }
 
-export const GuideView: React.FC<GuideViewProps> = ({ headChefPhone, onNavigate }) => {
+export const GuideView: React.FC<GuideViewProps> = ({
+  headChefPhone,
+  onNavigate,
+  onOpenWaShare,
+}) => {
   const steps = [
     {
       number: '1',
-      title: 'Absen Masuk di HP',
-      desc: 'Tekan tombol hijau ABSEN SHIFT, izinkan kamera dan lokasi di Chrome, lalu tekan ABSEN MASUK SEKARANG.',
-      icon: <Camera className="w-9 h-9 text-emerald-700" />,
-      bg: 'bg-emerald-50 border-emerald-200',
+      title: 'Absen Selfie di HP',
+      desc: 'Tap kartu hijau ABSEN SHIFT, izinin kamera & lokasi di browser, terus tap Gaskan Absen Masuk.',
+      icon: <Camera className="w-8 h-8 text-[#0b664b] dark:text-[#7ef2c9]" />,
+      bg: 'bg-gradient-to-br from-[#ddf8ee] to-[#c9f2e4] border-[#ace3ce] text-[#0b4a37] dark:from-[#0e352b] dark:to-[#134639] dark:border-[#1f5d4d] dark:text-[#c7f9e7]',
       action: () => onNavigate('attendance'),
-      cta: 'Buka Absen Shift',
+      cta: 'Gas Buka Absen',
     },
     {
       number: '2',
-      title: 'Terima Order di Tablet Dapur',
-      desc: 'Saat ada order baru, alarm berbunyi terus. Tekan TERIMA & MULAI MASAK supaya alarm berhenti dan stok otomatis terpotong.',
-      icon: <BellRing className="w-9 h-9 text-red-700" />,
-      bg: 'bg-red-50 border-red-200',
+      title: 'Terima Order di Tablet',
+      desc: 'Kalau ada order baru masuk, alarm bakal bunyi terus. Tap Gaskeun Masak biar alarm berhenti dan stok auto kepotong.',
+      icon: <BellRing className="w-8 h-8 text-[#be123c] dark:text-[#ff9ebb]" />,
+      bg: 'bg-gradient-to-br from-[#ffe2ea] to-[#ffc8d8] border-[#f9b1c6] text-[#6d122c] dark:from-[#401528] dark:to-[#521b33] dark:border-[#78294c] dark:text-[#ffd6e2]',
       action: () => onNavigate('kds'),
-      cta: 'Buka Order Masuk',
+      cta: 'Cek Order Masuk',
     },
     {
       number: '3',
-      title: 'Cek Stok & Kirim Belanja ke WA',
-      desc: 'Kalau bahan berwarna Kuning atau Merah, tekan BUAT LIST BELANJA lalu kirim langsung ke WhatsApp owner.',
-      icon: <Package className="w-9 h-9 text-blue-700" />,
-      bg: 'bg-blue-50 border-blue-200',
+      title: 'Stok Tipis? Share ke WA',
+      desc: 'Kalau bahan udah kuning atau merah, tap Bikin List Belanja, pilih kontak WA (Head Chef/Owner/Supplier), dan langsung kirim!',
+      icon: <Package className="w-8 h-8 text-[#1d5ca8] dark:text-[#91c9ff]" />,
+      bg: 'bg-gradient-to-br from-[#def0ff] to-[#c6e1ff] border-[#aed2fc] text-[#0f3766] dark:from-[#162b47] dark:to-[#1d395e] dark:border-[#2c5282] dark:text-[#d2e9ff]',
       action: () => onNavigate('stock'),
       cta: 'Buka Stok Dapur',
     },
   ];
 
-  const waHref = `https://wa.me/${headChefPhone.replace(/\D/g, '')}?text=${encodeURIComponent(
-    'Halo Head Chef, saya butuh panduan memakai aplikasi Kitchen Helper.'
-  )}`;
-
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-extrabold text-slate-900">Cara Pakai (3 Langkah Mudah)</h1>
-        <p className="text-base text-slate-600 mt-1">
-          Panduan singkat berbahasa sederhana untuk semua staff dapur
+        <h1 className="text-3xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff]">
+          Cara Pakai (3 Step Doang)
+        </h1>
+        <p className="text-base text-[#5e527a] dark:text-[#b9afd4] mt-1">
+          Anti ribet, 2 menit langsung paham buat semua anak dapur.
         </p>
       </div>
 
@@ -60,18 +63,18 @@ export const GuideView: React.FC<GuideViewProps> = ({ headChefPhone, onNavigate 
           >
             <div>
               <div className="flex items-center justify-between">
-                <span className="w-12 h-12 rounded-2xl bg-white font-extrabold text-2xl text-slate-900 flex items-center justify-center border border-slate-200">
+                <span className="w-12 h-12 rounded-2xl bg-white/80 dark:bg-black/25 font-mono font-extrabold text-2xl flex items-center justify-center">
                   {s.number}
                 </span>
                 {s.icon}
               </div>
-              <h2 className="mt-5 text-2xl font-extrabold text-slate-900">{s.title}</h2>
-              <p className="mt-2 text-base text-slate-700 leading-relaxed">{s.desc}</p>
+              <h2 className="mt-5 font-display text-2xl font-extrabold">{s.title}</h2>
+              <p className="mt-2 text-base opacity-90 leading-relaxed">{s.desc}</p>
             </div>
             <button
               type="button"
               onClick={s.action}
-              className="w-full min-h-[50px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base"
+              className="w-full min-h-[50px] rounded-2xl bg-[#1f1735] dark:bg-white/95 hover:opacity-90 text-white dark:text-[#1f1735] font-bold text-base transition"
             >
               {s.cta}
             </button>
@@ -79,11 +82,13 @@ export const GuideView: React.FC<GuideViewProps> = ({ headChefPhone, onNavigate 
         ))}
       </div>
 
-      <section className="bg-white rounded-3xl border border-slate-200 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <section className="y2k-card rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900">Uji Alarm Suara & Panduan Bicara</h2>
-          <p className="text-base text-slate-600 mt-1">
-            Pastikan volume HP / tablet dapur tidak di-mute agar bunyi pesanan baru terdengar jelas.
+          <h2 className="text-xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff]">
+            Cek Volume Alarm Dapur
+          </h2>
+          <p className="text-base text-[#5e527a] dark:text-[#b9afd4] mt-1">
+            Pastikan HP / tablet dapur nggak di-mute biar bunyi order baru langsung kedengeran.
           </p>
         </div>
         <div className="flex flex-wrap gap-3">
@@ -91,22 +96,26 @@ export const GuideView: React.FC<GuideViewProps> = ({ headChefPhone, onNavigate 
             type="button"
             onClick={() => {
               playKitchenBell('new_order');
-              speakIndonesian('Order baru masuk, silakan segera dicek');
+              speakIndonesian('Order baru masuk nih, gaspol dicek ya!');
             }}
-            className="min-h-[50px] px-5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold text-base inline-flex items-center gap-2"
+            className="min-h-[50px] px-5 rounded-2xl bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] hover:opacity-95 text-white font-bold text-base inline-flex items-center gap-2 transition"
           >
             <Volume2 className="w-5 h-5" />
-            Tes Suara Alarm
+            Tes Bunyi Alarm
           </button>
-          <a
-            href={waHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="min-h-[50px] px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-base inline-flex items-center gap-2"
+          <button
+            type="button"
+            onClick={() =>
+              onOpenWaShare(
+                'Halo Head Chef, aku butuh bantuan pakai Kitchen Helper nih!',
+                headChefPhone
+              )
+            }
+            className="min-h-[50px] px-5 rounded-2xl bg-gradient-to-r from-[#0d9488] to-[#059669] hover:opacity-95 text-white font-bold text-base inline-flex items-center gap-2 transition"
           >
             <MessageCircle className="w-5 h-5" />
-            Hubungi Head Chef
-          </a>
+            Chat Head Chef (WA)
+          </button>
         </div>
       </section>
     </div>

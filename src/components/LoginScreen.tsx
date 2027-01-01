@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChefHat,
   ClipboardList,
+  Lock,
   LogIn,
   ShieldCheck,
   TrendingUp,
@@ -9,53 +10,71 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
-import type { StaffProfile, UserRole } from '../types/kitchen';
+import type { RolePinMap, StaffProfile, UserRole } from '../types/kitchen';
 import { CHEF_AVATAR_URL } from '../data/seedData';
+import { PinGateModal } from './PinGateModal';
 
 interface LoginScreenProps {
+  rolePins: RolePinMap;
   onGoogleLogin: () => Promise<void>;
+  onCancelGoogleLogin: () => void;
+  onDismissAuthError: () => void;
   onDemoLogin: (profile: StaffProfile) => void;
   authLoading: boolean;
   authError: string | null;
 }
 
-const ROLE_CARDS: { role: UserRole; label: string; name: string; desc: string; icon: React.ReactNode; color: string }[] = [
+const ROLE_CARDS: {
+  role: UserRole;
+  label: string;
+  name: string;
+  desc: string;
+  icon: React.ReactNode;
+  color: string;
+}[] = [
   {
     role: 'head_chef',
     label: 'Head Chef',
     name: 'Chef Rina W.',
-    desc: 'Lihat & atur semua menu, stok, order, prep list',
-    icon: <ChefHat className="w-7 h-7" />,
-    color: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100',
+    desc: 'Pegang kendali menu, stok, order & prep',
+    icon: <ChefHat className="w-6 h-6" />,
+    color:
+      'bg-gradient-to-br from-[#ddf8ee] to-[#c9f2e4] text-[#0b4a37] border-[#b3e8d6] hover:from-[#cff3e6] hover:to-[#bcebd9] dark:from-[#0e352b] dark:to-[#114236] dark:text-[#b7f4df] dark:border-[#1e5c4c]',
   },
   {
     role: 'cook',
     label: 'Cook / Commis',
     name: 'Budi Santoso',
-    desc: 'Fokus masak order (KDS), cek resep & tugas saya',
-    icon: <UtensilsCrossed className="w-7 h-7" />,
-    color: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100',
+    desc: 'Fokus eksekusi order (KDS) & cek resep',
+    icon: <UtensilsCrossed className="w-6 h-6" />,
+    color:
+      'bg-gradient-to-br from-[#ffe8dc] to-[#ffd9c7] text-[#63250b] border-[#f9c9b1] hover:from-[#ffdfd0] hover:to-[#ffceb6] dark:from-[#3d2116] dark:to-[#4a291a] dark:text-[#ffd7c2] dark:border-[#693a24]',
   },
   {
     role: 'helper',
     label: 'Helper / Steward',
     name: 'Agus Pratama',
-    desc: 'Absen shift, ceklist prep list & catat buangan',
-    icon: <ClipboardList className="w-7 h-7" />,
-    color: 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100',
+    desc: 'Sat-set absen, ceklis prep & catat waste',
+    icon: <ClipboardList className="w-6 h-6" />,
+    color:
+      'bg-gradient-to-br from-[#def0ff] to-[#cce5ff] text-[#0f3766] border-[#b6d8fb] hover:from-[#d1e9ff] hover:to-[#bddcff] dark:from-[#162b47] dark:to-[#1b3557] dark:text-[#c7e3ff] dark:border-[#294c78]',
   },
   {
     role: 'owner',
-    label: 'Owner / Manager',
+    label: 'Admin / Owner / Manager',
     name: 'Hendra Wijaya',
-    desc: 'Pantau laporan penjualan, pengeluaran & waste',
-    icon: <TrendingUp className="w-7 h-7" />,
-    color: 'bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100',
+    desc: 'Pantau cuan, pengeluaran & performa tim',
+    icon: <TrendingUp className="w-6 h-6" />,
+    color:
+      'bg-gradient-to-br from-[#eee4ff] to-[#e1d1ff] text-[#3d1c75] border-[#d3bdfd] hover:from-[#e6d8ff] hover:to-[#d7c2ff] dark:from-[#2b1d4a] dark:to-[#35235c] dark:text-[#dfd0ff] dark:border-[#4b347d]',
   },
 ];
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
+  rolePins,
   onGoogleLogin,
+  onCancelGoogleLogin,
+  onDismissAuthError,
   onDemoLogin,
   authLoading,
   authError,
@@ -67,16 +86,33 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
   const [formError, setFormError] = useState('');
+  const [pendingProfile, setPendingProfile] = useState<StaffProfile | null>(null);
+
+  useEffect(() => {
+    if (!showForgot) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowForgot(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showForgot]);
 
   const handleEmailSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password.trim()) {
-      setFormError('Silakan isi email dan kata sandi terlebih dahulu.');
+      setFormError('Isi dulu email sama password-nya ya bestie.');
+      return;
+    }
+    if (password.trim().length < 6) {
+      setFormError('Password minimal 6 karakter biar aman.');
       return;
     }
     setFormError('');
+    onDismissAuthError();
     const matched = ROLE_CARDS.find((r) => r.role === selectedRole) || ROLE_CARDS[0];
-    onDemoLogin({
+    setPendingProfile({
       uid: `demo-${selectedRole}`,
       name: email.split('@')[0] || matched.name,
       email: email.trim(),
@@ -86,69 +122,125 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     });
   };
 
+  const activeError = authError || formError;
+  const pendingRoleCard = ROLE_CARDS.find((r) => r.role === pendingProfile?.role);
+
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
-      <div className="lg:w-[46%] bg-emerald-800 text-white p-8 lg:p-14 flex flex-col justify-between">
+    <div className="min-h-screen y2k-canvas flex flex-col lg:flex-row">
+      {/* Soft Pastel Y2K Hero Panel */}
+      <div className="lg:w-[46%] bg-gradient-to-br from-[#ede4ff] via-[#e2eeff] to-[#dcf8ee] dark:from-[#1f1538] dark:via-[#191d3b] dark:to-[#102c2c] text-[#22163b] dark:text-[#f5f2ff] p-8 lg:p-14 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-[#e4dcf5] dark:border-[#2b2246]">
         <div>
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center">
-              <ChefHat className="w-7 h-7 text-white" />
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#5b2eff] to-[#8b5cf6] text-white flex items-center justify-center shadow-md shadow-[#7c3aed]/25">
+              <ChefHat className="w-7 h-7" />
             </div>
-            <span className="text-2xl font-extrabold tracking-tight">Kitchen Helper</span>
+            <span className="font-display text-2xl font-extrabold tracking-tight">
+              Kitchen Helper
+            </span>
           </div>
-          <h1 className="mt-10 text-3xl lg:text-5xl font-extrabold leading-tight [text-wrap:balance]">
-            Operasional dapur lebih cepat, rapi, dan tanpa ribet.
+
+          <h1 className="mt-10 text-3xl sm:text-4xl lg:text-5xl font-extrabold leading-[1.1] tracking-tight [text-wrap:balance]">
+            Dapur anti chaos, vibes tetap slay.
           </h1>
-          <p className="mt-5 text-lg text-emerald-50/90 max-w-lg leading-relaxed">
-            Bisa dibuka langsung di HP untuk absen, tablet dinding dapur untuk antrean pesanan real-time, dan laptop kasir untuk laporan harian.
+          <p className="mt-5 text-base sm:text-lg text-[#4c3e6b] dark:text-[#c9bfe2] max-w-lg leading-relaxed">
+            Dilengkapi kunci PIN per peran biar aman, edit penuh buat Owner & Head Chef, kirim WA multi-kontak auto-format, sampai kalkulator HPP resep.
           </p>
         </div>
 
-        <div className="mt-10 pt-8 border-t border-white/20 grid grid-cols-1 sm:grid-cols-2 gap-4 text-emerald-50">
+        <div className="mt-10 pt-8 border-t border-[#d8cef0] dark:border-[#342954] grid grid-cols-1 sm:grid-cols-2 gap-5">
           <div className="flex items-start gap-3">
-            <UserCheck className="w-6 h-6 shrink-0 mt-0.5 text-emerald-200" />
+            <div className="w-10 h-10 rounded-xl bg-white/75 dark:bg-white/10 flex items-center justify-center shrink-0 text-[#5b2eff] dark:text-[#c4b5fd]">
+              <Lock className="w-5 h-5" />
+            </div>
             <div>
-              <p className="font-bold text-base">Tombol Besar & Jelas</p>
-              <p className="text-sm text-emerald-100/80">Mudah dipakai saat dapur ramai</p>
+              <p className="font-bold text-base">PIN Tiap Peran</p>
+              <p className="text-sm text-[#584b78] dark:text-[#b9afd4]">
+                Anti salah masuk jadi Owner / Chef
+              </p>
             </div>
           </div>
           <div className="flex items-start gap-3">
-            <ShieldCheck className="w-6 h-6 shrink-0 mt-0.5 text-emerald-200" />
+            <div className="w-10 h-10 rounded-xl bg-white/75 dark:bg-white/10 flex items-center justify-center shrink-0 text-[#0b6b50] dark:text-[#6ee7b7]">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
             <div>
-              <p className="font-bold text-base">Otomatis Tersimpan</p>
-              <p className="text-sm text-emerald-100/80">Tetap jalan walau internet mati</p>
+              <p className="font-bold text-base">Auto Kesimpen</p>
+              <p className="text-sm text-[#584b78] dark:text-[#b9afd4]">
+                Tetap jalan walau sinyal ngambek
+              </p>
+            </div>
+          </div>
+          <div className="flex items-start gap-3 sm:col-span-2">
+            <div className="w-10 h-10 rounded-xl bg-white/75 dark:bg-white/10 flex items-center justify-center shrink-0 text-[#0b6b50] dark:text-[#6ee7b7]">
+              <UserCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="font-bold text-base">Tombol Gede & Aesthetic</p>
+              <p className="text-sm text-[#584b78] dark:text-[#b9afd4]">
+                Anti salah tap pas jam rush hour, terang & gelap
+              </p>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="flex-1 flex items-center justify-center p-6 lg:p-12">
-        <div className="w-full max-w-xl bg-white rounded-3xl border border-slate-200 p-6 sm:p-10 shadow-sm">
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">Masuk ke Dapur</h2>
-          <p className="mt-1 text-base text-slate-600">
-            Pilih masuk lewat Google untuk sinkron cloud, atau langsung pilih peran di bawah.
+      {/* Login Form Side */}
+      <div className="flex-1 flex items-center justify-center p-5 sm:p-8 lg:p-12">
+        <div className="w-full max-w-xl y2k-card rounded-3xl p-6 sm:p-10">
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff] tracking-tight">
+            Yuk, Masuk Dapur!
+          </h2>
+          <p className="mt-1.5 text-base text-[#5e527a] dark:text-[#b9afd4]">
+            Login pakai Google atau pilih peran tim (wajib masukkan PIN 4–6 angka).
           </p>
 
-          {(authError || formError) && (
-            <div className="mt-4 rounded-2xl bg-red-50 border border-red-200 p-4 text-base text-red-800 font-medium">
-              {authError || formError}
+          {activeError && (
+            <div
+              role="alert"
+              className="mt-4 rounded-2xl bg-[#ffe2ea] dark:bg-rose-950/55 border border-[#f8b9cb] dark:border-rose-800/70 p-4 text-sm sm:text-base text-[#7a1230] dark:text-rose-100 font-medium flex items-start justify-between gap-3"
+            >
+              <span>{activeError}</span>
+              <button
+                type="button"
+                aria-label="Tutup pesan"
+                onClick={() => {
+                  setFormError('');
+                  onDismissAuthError();
+                }}
+                className="min-h-[36px] min-w-[36px] rounded-lg hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={onGoogleLogin}
-            disabled={authLoading}
-            className="mt-6 w-full min-h-[54px] rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base flex items-center justify-center gap-3 transition disabled:opacity-60"
-          >
-            <LogIn className="w-5 h-5" />
-            <span>{authLoading ? 'Menghubungkan...' : 'Masuk dengan Google (Sinkron Cloud)'}</span>
-          </button>
+          <div className="mt-6 space-y-2.5">
+            <button
+              type="button"
+              onClick={onGoogleLogin}
+              disabled={authLoading}
+              className="w-full min-h-[54px] px-4 py-3 rounded-2xl bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] hover:opacity-95 text-white font-bold text-base flex items-center justify-center gap-2.5 transition disabled:opacity-60 shadow-md shadow-[#7c3aed]/20"
+            >
+              <LogIn className="w-5 h-5 shrink-0" />
+              <span>{authLoading ? 'Lagi nyambungin ke Google...' : 'Masuk pakai Google'}</span>
+            </button>
 
-          <div className="my-6 flex items-center gap-3 text-sm text-slate-500">
-            <div className="h-px flex-1 bg-slate-200" />
-            <span>atau langsung coba peran staff</span>
-            <div className="h-px flex-1 bg-slate-200" />
+            {authLoading && (
+              <button
+                type="button"
+                onClick={onCancelGoogleLogin}
+                className="w-full min-h-[48px] rounded-2xl border border-[#ded5f3] dark:border-[#342a54] bg-white dark:bg-[#221b38] hover:bg-[#f3eeff] dark:hover:bg-[#2c2348] text-[#2a1f45] dark:text-[#efeaff] font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition"
+              >
+                <X className="w-4 h-4" />
+                <span>Batal / Balik ke Pilihan Login</span>
+              </button>
+            )}
+          </div>
+
+          <div className="my-6 flex items-center gap-3 text-sm text-[#6b5f87] dark:text-[#9f93be]">
+            <div className="h-px flex-1 bg-[#eae5f5] dark:bg-[#2e254a]" />
+            <span className="whitespace-nowrap">pilih peran (pakai PIN)</span>
+            <div className="h-px flex-1 bg-[#eae5f5] dark:bg-[#2e254a]" />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -156,66 +248,91 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <button
                 key={card.role}
                 type="button"
-                onClick={() =>
-                  onDemoLogin({
+                onClick={() => {
+                  setFormError('');
+                  onDismissAuthError();
+                  setPendingProfile({
                     uid: `demo-${card.role}`,
                     name: card.name,
                     email: `${card.role}@dapurnusantara.id`,
                     role: card.role,
                     avatarUrl: card.role === 'head_chef' ? CHEF_AVATAR_URL : undefined,
                     authMode: 'demo',
-                  })
-                }
-                className={`text-left rounded-2xl border p-4 transition min-h-[84px] flex items-start gap-3 ${card.color}`}
+                  });
+                }}
+                className={`text-left rounded-2xl border p-4 transition active:scale-[0.99] min-h-[84px] flex items-start gap-3 ${card.color}`}
               >
-                <div className="shrink-0 mt-0.5">{card.icon}</div>
-                <div>
-                  <p className="font-bold text-base leading-snug">{card.label}</p>
-                  <p className="text-sm opacity-85 mt-0.5 leading-snug">{card.desc}</p>
+                <div className="w-10 h-10 rounded-xl bg-white/65 dark:bg-black/20 flex items-center justify-center shrink-0 mt-0.5">
+                  {card.icon}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="font-extrabold text-base leading-snug">{card.label}</p>
+                    <Lock className="w-3.5 h-3.5 opacity-60 shrink-0" />
+                  </div>
+                  <p className="text-sm opacity-90 mt-0.5 leading-snug">{card.desc}</p>
                 </div>
               </button>
             ))}
           </div>
 
-          <form onSubmit={handleEmailSubmit} className="mt-6 pt-6 border-t border-slate-200 space-y-4">
+          <form
+            onSubmit={handleEmailSubmit}
+            className="mt-6 pt-6 border-t border-[#eae5f5] dark:border-[#2e254a] space-y-4"
+          >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-base font-bold text-slate-900">Masuk dengan Email & Sandi</p>
+              <p className="text-base font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+                Masuk pakai Email & PIN Peran
+              </p>
               <button
                 type="button"
                 onClick={() => {
                   setShowForgot(true);
                   setForgotSent(false);
+                  setForgotEmail(email);
                 }}
-                className="text-sm font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                className="text-sm font-bold text-[#5b2eff] dark:text-[#c4b5fd] hover:underline whitespace-nowrap"
               >
                 Lupa Password?
               </button>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="login-email" className="block text-sm font-semibold text-slate-700 mb-1">
-                  Email Staff
+                <label
+                  htmlFor="login-email"
+                  className="block text-sm font-semibold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                >
+                  Email Tim
                 </label>
                 <input
                   id="login-email"
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (formError) setFormError('');
+                  }}
                   placeholder="budi@dapurnusantara.id"
-                  className="w-full min-h-[48px] rounded-xl border border-slate-300 px-3.5 text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className="w-full min-h-[48px] rounded-2xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] placeholder:text-[#8c80a8] px-3.5 text-base"
                 />
               </div>
               <div>
-                <label htmlFor="login-pass" className="block text-sm font-semibold text-slate-700 mb-1">
-                  Kata Sandi
+                <label
+                  htmlFor="login-pass"
+                  className="block text-sm font-semibold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                >
+                  Password
                 </label>
                 <input
                   id="login-pass"
                   type="password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (formError) setFormError('');
+                  }}
                   placeholder="Minimal 6 karakter"
-                  className="w-full min-h-[48px] rounded-xl border border-slate-300 px-3.5 text-base focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  className="w-full min-h-[48px] rounded-2xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] placeholder:text-[#8c80a8] px-3.5 text-base"
                 />
               </div>
             </div>
@@ -224,49 +341,76 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 aria-label="Pilih Peran"
                 value={selectedRole}
                 onChange={(e) => setSelectedRole(e.target.value as UserRole)}
-                className="min-h-[48px] rounded-xl border border-slate-300 px-3.5 text-base bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                className="min-h-[48px] rounded-2xl border border-[#dfd7f2] dark:border-[#342a54] px-3.5 text-base bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff]"
               >
                 <option value="head_chef">Peran: Head Chef</option>
                 <option value="cook">Peran: Cook / Commis</option>
                 <option value="helper">Peran: Helper / Steward</option>
-                <option value="owner">Peran: Owner / Manager</option>
+                <option value="owner">Peran: Admin / Owner / Manager</option>
               </select>
               <button
                 type="submit"
-                className="flex-1 min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-base transition"
+                className="flex-1 min-h-[48px] rounded-2xl bg-[#1f1735] dark:bg-[#f1ecff] hover:opacity-90 text-white dark:text-[#1f1735] font-bold text-base transition"
               >
-                Masuk Sekarang
+                Lanjut Verifikasi PIN
               </button>
             </div>
           </form>
         </div>
       </div>
 
+      {/* PIN Gate Modal */}
+      {pendingProfile && pendingRoleCard && (
+        <PinGateModal
+          open={Boolean(pendingProfile)}
+          targetRole={pendingProfile.role}
+          targetLabel={pendingRoleCard.label}
+          pinRecord={rolePins[pendingProfile.role]}
+          title={`PIN Masuk ${pendingRoleCard.label}`}
+          subtitle={`Masukkan PIN 4–6 angka untuk akses sebagai ${pendingProfile.name}`}
+          onSuccess={() => {
+            const prof = pendingProfile;
+            setPendingProfile(null);
+            onDemoLogin(prof);
+          }}
+          onCancel={() => setPendingProfile(null)}
+        />
+      )}
+
       {showForgot && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-xl">
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowForgot(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#120d24]/55 backdrop-blur-sm p-4"
+        >
+          <div className="w-full max-w-md bg-white dark:bg-[#181329] rounded-3xl border border-[#eae5f5] dark:border-[#2b2246] p-6 shadow-xl">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xl font-bold text-slate-900">Lupa Password</h3>
+              <h3 className="text-xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff]">
+                Lupa Password / PIN?
+              </h3>
               <button
                 type="button"
                 aria-label="Tutup"
                 onClick={() => setShowForgot(false)}
-                className="min-h-[44px] min-w-[44px] rounded-xl hover:bg-slate-100 flex items-center justify-center"
+                className="min-h-[44px] min-w-[44px] rounded-xl hover:bg-[#f3eeff] dark:hover:bg-[#2b2246] text-[#4c3e6b] dark:text-[#c9bfe2] flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             {forgotSent ? (
               <div className="mt-4 space-y-4">
-                <p className="text-base text-emerald-800 bg-emerald-50 border border-emerald-200 p-4 rounded-2xl">
-                  Permintaan reset sudah dicatat untuk <strong>{forgotEmail}</strong>. Minta Head Chef atau Owner untuk mengirim ulang akses jika diperlukan.
+                <p className="text-base text-[#0b4a37] dark:text-emerald-100 bg-[#ddf8ee] dark:bg-emerald-950/60 border border-[#b3e8d6] dark:border-emerald-800 p-4 rounded-2xl">
+                  Sip! Request reset buat <strong>{forgotEmail}</strong> udah dicatat. Minta Owner atau Head Chef buat reset PIN di menu Pengaturan ya.
                 </p>
                 <button
                   type="button"
                   onClick={() => setShowForgot(false)}
-                  className="w-full min-h-[48px] rounded-xl bg-slate-900 text-white font-bold"
+                  className="w-full min-h-[48px] rounded-2xl bg-[#1f1735] dark:bg-[#f1ecff] text-white dark:text-[#1f1735] font-bold"
                 >
-                  Kembali ke Login
+                  Balik ke Login
                 </button>
               </div>
             ) : (
@@ -277,8 +421,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   if (forgotEmail.trim()) setForgotSent(true);
                 }}
               >
-                <p className="text-base text-slate-600">
-                  Masukkan email Anda untuk mengirim panduan reset kata sandi ke Head Chef / akun Anda.
+                <p className="text-base text-[#5e527a] dark:text-[#b9afd4]">
+                  Drop email kamu di bawah biar tim Head Chef / Owner bisa bantu reset password atau PIN kamu.
                 </p>
                 <input
                   type="email"
@@ -286,14 +430,23 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   value={forgotEmail}
                   onChange={(e) => setForgotEmail(e.target.value)}
                   placeholder="nama@dapurnusantara.id"
-                  className="w-full min-h-[48px] rounded-xl border border-slate-300 px-3.5 text-base"
+                  className="w-full min-h-[48px] rounded-2xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
                 />
-                <button
-                  type="submit"
-                  className="w-full min-h-[48px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
-                >
-                  Kirim Permintaan Reset
-                </button>
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowForgot(false)}
+                    className="flex-1 min-h-[48px] rounded-2xl border border-[#dfd7f2] dark:border-[#342a54] font-bold text-[#3b3054] dark:text-[#d5cdee]"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 min-h-[48px] rounded-2xl bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] hover:opacity-95 text-white font-bold"
+                  >
+                    Kirim Request
+                  </button>
+                </div>
               </form>
             )}
           </div>

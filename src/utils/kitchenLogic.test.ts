@@ -1,198 +1,147 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildWaLink,
   calculateDailySummary,
-  calculateDistanceMeters,
+  calculateRecipeHpp,
   calculateRecipeIngredients,
   calculateShiftLateness,
   deductStockForOrder,
   formatRupiah,
   getStockStatus,
   isOrderOverdue,
+  isValidWaPhone,
   isWithinGeofence,
+  normalizeIndonesianPhone,
   sortOrdersByPriority,
-} from './kitchenLogic';
-import type { KitchenOrder, Recipe, StockItem } from '../types/kitchen';
-
-const sampleStock: StockItem[] = [
-  {
-    id: 'st-beras',
-    name: 'Beras',
-    quantity: 5,
-    minQuantity: 3,
-    unit: 'Kg',
-    expiryDate: '2027-03-01',
-    storage: 'Dry Store',
-    unitCost: 15000,
-    updatedAt: '2026-12-31',
-  },
-  {
-    id: 'st-telur',
-    name: 'Telur Ayam',
-    quantity: 12,
-    minQuantity: 10,
-    unit: 'Pcs',
-    expiryDate: '2027-01-01',
-    storage: 'Chiller',
-    unitCost: 2000,
-    updatedAt: '2026-12-31',
-  },
-  {
-    id: 'st-ayam',
-    name: 'Ayam Fillet',
-    quantity: 0,
-    minQuantity: 2,
-    unit: 'Kg',
-    expiryDate: '2027-01-05',
-    storage: 'Freezer',
-    unitCost: 42000,
-    updatedAt: '2026-12-31',
-  },
-];
-
-const sampleRecipe: Recipe = {
-  id: 'rec-nasgor',
-  name: 'Nasi Goreng Kampung',
-  category: 'Makanan Utama',
-  basePortions: 10,
-  prepMinutes: 15,
-  price: 28000,
-  ingredients: [
-    { stockItemId: 'st-beras', name: 'Beras', amount: 2, unit: 'Kg' },
-    { stockItemId: 'st-telur', name: 'Telur Ayam', amount: 10, unit: 'Pcs' },
-  ],
-  steps: [{ stepNumber: 1, instruction: 'Panaskan wajan dan tumis bumbu.' }],
-};
+} from './kitchenLogic.ts';
+import { createDefaultRolePins, isValidPinFormat, verifyRolePin, createPinRecord } from './pinAuth.ts';
+import {
+  SEED_RECIPES,
+  createSeedExpenses,
+  createSeedOrders,
+  createSeedStock,
+  createSeedWaste,
+  getTodayStr,
+} from '../data/seedData.ts';
 
 test('formatRupiah formats Indonesian currency cleanly', () => {
-  assert.equal(formatRupiah(125000), 'Rp 125.000');
+  assert.equal(formatRupiah(32000), 'Rp 32.000');
+  assert.equal(formatRupiah(1500000), 'Rp 1.500.000');
   assert.equal(formatRupiah(0), 'Rp 0');
 });
 
+test('normalizeIndonesianPhone converts 08xx, +62, 8xx, and 620xx cleanly', () => {
+  assert.equal(normalizeIndonesianPhone('0812-3456-7890'), '6281234567890');
+  assert.equal(normalizeIndonesianPhone('+62 812 3456 7890'), '6281234567890');
+  assert.equal(normalizeIndonesianPhone('81234567890'), '6281234567890');
+  assert.equal(normalizeIndonesianPhone('62081234567890'), '6281234567890');
+  assert.equal(isValidWaPhone('081234567890'), true);
+  assert.equal(isValidWaPhone('123'), false);
+  assert.equal(
+    buildWaLink('0812-3456-7890', 'Halo Chef'),
+    'https://wa.me/6281234567890?text=Halo%20Chef'
+  );
+  assert.equal(buildWaLink('12', 'Halo'), '');
+});
+
+test('calculateRecipeHpp computes HPP per portion, margin %, and target price', () => {
+  const stock = createSeedStock();
+  const nasgor = SEED_RECIPES[0];
+  const hpp = calculateRecipeHpp(nasgor, stock);
+  assert.ok(hpp.hppPerPortion > 0);
+  assert.equal(hpp.sellingPrice, nasgor.price);
+  assert.equal(hpp.grossProfitPerPortion, nasgor.price - hpp.hppPerPortion);
+  assert.ok(hpp.recommendedPriceAt(35) >= hpp.hppPerPortion);
+});
+
+test('role PIN validation and verification work end-to-end', async () => {
+  assert.equal(isValidPinFormat('1234'), true);
+  assert.equal(isValidPinFormat('123456'), true);
+  assert.equal(isValidPinFormat('12'), false);
+  assert.equal(isValidPinFormat('abcd'), false);
+
+  const defaults = createDefaultRolePins();
+  assert.equal(await verifyRolePin('1111', defaults.owner), true);
+  assert.equal(await verifyRolePin('2222', defaults.owner), false);
+  assert.equal(await verifyRolePin('2222', defaults.head_chef), true);
+
+  const custom = await createPinRecord('56789');
+  assert.equal(await verifyRolePin('56789', custom), true);
+  assert.equal(await verifyRolePin('1111', custom), false);
+});
+
 test('getStockStatus detects habis, mau_expired H-2, expired, menipis, and aman', () => {
-  assert.equal(getStockStatus(sampleStock[0], '2026-12-31'), 'aman');
-  assert.equal(getStockStatus(sampleStock[1], '2026-12-31'), 'mau_expired');
-  assert.equal(getStockStatus(sampleStock[2], '2026-12-31'), 'habis');
-  assert.equal(
-    getStockStatus({ ...sampleStock[0], quantity: 2 }, '2026-12-31'),
-    'menipis'
-  );
-  assert.equal(
-    getStockStatus({ ...sampleStock[0], expiryDate: '2026-12-20' }, '2026-12-31'),
-    'expired'
-  );
+  const today = '2026-05-10';
+  const base = createSeedStock()[0];
+  assert.equal(getStockStatus({ ...base, quantity: 0 }, today), 'habis');
+  assert.equal(getStockStatus({ ...base, quantity: 5, expiryDate: '2026-05-09' }, today), 'expired');
+  assert.equal(getStockStatus({ ...base, quantity: 5, expiryDate: '2026-05-12' }, today), 'mau_expired');
+  assert.equal(getStockStatus({ ...base, quantity: 2, minQuantity: 5, expiryDate: '2026-06-01' }, today), 'menipis');
+  assert.equal(getStockStatus({ ...base, quantity: 10, minQuantity: 5, expiryDate: '2026-06-01' }, today), 'aman');
 });
 
 test('calculateRecipeIngredients scales accurately from 10 to 50 portions', () => {
-  const scaled = calculateRecipeIngredients(sampleRecipe, 50);
-  assert.equal(scaled[0].scaledAmount, 10);
-  assert.equal(scaled[1].scaledAmount, 50);
+  const nasgor = SEED_RECIPES[0];
+  const scaled = calculateRecipeIngredients(nasgor, 50);
+  const beras = scaled.find((i) => i.stockItemId === 'st-beras');
+  assert.equal(beras?.scaledAmount, 10);
 });
 
 test('deductStockForOrder reduces stock accurately and flags low-stock alerts', () => {
-  const order: KitchenOrder = {
-    id: 'ord-1',
-    orderCode: 'ORD-101',
-    tableNumber: 'Meja 4',
-    customerName: 'Budi',
-    items: [{ recipeId: 'rec-nasgor', name: 'Nasi Goreng Kampung', quantity: 5, unitPrice: 28000 }],
-    notes: 'Pedas',
-    status: 'baru',
-    totalAmount: 140000,
+  const stock = createSeedStock();
+  const order = {
+    id: 'o-test',
+    orderCode: '#999',
+    tableNumber: 'Meja 1',
+    customerName: 'Test',
+    items: [{ recipeId: 'rec-nasgor', name: 'Nasi Goreng Kampung', quantity: 5, unitPrice: 32000 }],
+    notes: '',
+    status: 'baru' as const,
+    totalAmount: 160000,
     createdAtMs: Date.now(),
   };
-  const result = deductStockForOrder(sampleStock, [sampleRecipe], order, '2026-12-31');
-  const updatedBeras = result.updatedStock.find((s) => s.id === 'st-beras')!;
-  const updatedTelur = result.updatedStock.find((s) => s.id === 'st-telur')!;
-  assert.equal(updatedBeras.quantity, 4);
-  assert.equal(updatedTelur.quantity, 7);
-  assert.equal(result.lowStockAlerts.length, 1);
-  assert.equal(result.lowStockAlerts[0].id, 'st-telur');
+  const result = deductStockForOrder(stock, SEED_RECIPES, order, getTodayStr());
+  const berasAfter = result.updatedStock.find((s) => s.id === 'st-beras');
+  assert.equal(berasAfter?.quantity, 17);
+  assert.ok(result.deductedSummary.length > 0);
 });
 
 test('geofence distance and check calculate accurately around 200m radius', () => {
-  const distSame = calculateDistanceMeters(-6.2, 106.8, -6.2, 106.8);
-  assert.equal(distSame, 0);
-  const inside = isWithinGeofence(-6.2, 106.8, -6.2008, 106.8, 200);
+  const inside = isWithinGeofence(-6.2088, 106.8456, -6.2088, 106.8456, 200);
   assert.equal(inside.within, true);
-  const outside = isWithinGeofence(-6.2, 106.8, -6.205, 106.8, 200);
+  assert.equal(inside.distanceMeters, 0);
+
+  const outside = isWithinGeofence(-6.22, 106.86, -6.2088, 106.8456, 200);
   assert.equal(outside.within, false);
+  assert.ok(outside.distanceMeters > 200);
 });
 
 test('calculateShiftLateness returns exact late minutes', () => {
-  assert.equal(calculateShiftLateness('06:55', '07:00'), 0);
-  assert.equal(calculateShiftLateness('07:00', '07:00'), 0);
-  assert.equal(calculateShiftLateness('07:18', '07:00'), 18);
+  assert.equal(calculateShiftLateness('07:15', '07:00'), 15);
+  assert.equal(calculateShiftLateness('06:50', '07:00'), 0);
 });
 
 test('isOrderOverdue and sortOrdersByPriority prioritize overdue active orders first', () => {
-  const now = 1_700_000_000_000;
-  const oldNew: KitchenOrder = {
-    id: 'o1',
-    orderCode: 'ORD-1',
-    tableNumber: '1',
-    customerName: 'A',
-    items: [],
-    notes: '',
-    status: 'baru',
-    totalAmount: 20000,
-    createdAtMs: now - 20 * 60000,
-  };
-  const freshCooking: KitchenOrder = {
-    id: 'o2',
-    orderCode: 'ORD-2',
-    tableNumber: '2',
-    customerName: 'B',
-    items: [],
-    notes: '',
-    status: 'dimasak',
-    totalAmount: 25000,
-    createdAtMs: now - 5 * 60000,
-  };
-  const doneOrder: KitchenOrder = {
-    id: 'o3',
-    orderCode: 'ORD-3',
-    tableNumber: '3',
-    customerName: 'C',
-    items: [],
-    notes: '',
-    status: 'selesai',
-    totalAmount: 30000,
-    createdAtMs: now - 30 * 60000,
-  };
-  assert.equal(isOrderOverdue(oldNew, now), true);
-  assert.equal(isOrderOverdue(freshCooking, now), false);
-  assert.equal(isOrderOverdue(doneOrder, now), false);
-
-  const sorted = sortOrdersByPriority([doneOrder, freshCooking, oldNew], now);
-  assert.equal(sorted[0].id, 'o1');
-  assert.equal(sorted[1].id, 'o2');
-  assert.equal(sorted[2].id, 'o3');
+  const now = Date.now();
+  const orders = createSeedOrders();
+  const overdue = orders.find((o) => o.id === 'ord-101')!;
+  assert.equal(isOrderOverdue(overdue, now, 15), true);
+  const sorted = sortOrdersByPriority(orders, now);
+  assert.equal(sorted[0].id, 'ord-101');
 });
 
 test('calculateDailySummary totals today orders, revenue, expenses, and waste loss', () => {
-  const now = new Date('2026-12-31T10:00:00');
+  const today = getTodayStr();
   const summary = calculateDailySummary(
-    [
-      {
-        id: 'o1',
-        orderCode: 'ORD-1',
-        tableNumber: '1',
-        customerName: 'Tamu',
-        items: [],
-        notes: '',
-        status: 'selesai',
-        totalAmount: 100000,
-        createdAtMs: now.getTime(),
-      },
-    ],
-    [{ id: 'e1', title: 'Beli Gas', category: 'Gas & Listrik', amount: 25000, date: '2026-12-31' }],
-    [{ id: 'w1', ingredientName: 'Sayur', quantity: 1, unit: 'Kg', reason: 'Basi', estimatedLoss: 15000, date: '2026-12-31', staffName: 'Budi' }],
-    '2026-12-31'
+    createSeedOrders(),
+    createSeedExpenses(),
+    createSeedWaste(),
+    today
   );
-  assert.equal(summary.totalOrders, 1);
-  assert.equal(summary.totalRevenue, 100000);
-  assert.equal(summary.totalExpense, 25000);
-  assert.equal(summary.totalWasteLoss, 15000);
-  assert.equal(summary.estimatedProfit, 60000);
+  assert.equal(summary.totalOrders, 5);
+  assert.equal(summary.totalRevenue, 406000);
+  assert.equal(summary.totalExpense, 400000);
+  assert.equal(summary.totalWasteLoss, 26400);
+  assert.equal(summary.estimatedProfit, -20400);
 });

@@ -34,23 +34,28 @@ export interface FirestoreErrorInfo {
   };
 }
 
-let app: FirebaseApp;
-let db: Firestore;
-let auth: Auth;
+let app: FirebaseApp | null = null;
+let db: Firestore | null = null;
+let auth: Auth | null = null;
+let isFirebaseReady = false;
 
 try {
-  app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-  db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-  auth = getAuth(app);
+  if (firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId) {
+    app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+    db = firebaseConfig.firestoreDatabaseId
+      ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+      : getFirestore(app);
+    auth = getAuth(app);
+    isFirebaseReady = true;
+  }
 } catch (error) {
-  console.error('Firebase init warning:', error);
-  app = getApps()[0];
-  db = getFirestore(app);
-  auth = getAuth(app);
+  console.warn('Firebase init fallback active:', error);
+  isFirebaseReady = false;
 }
 
 export const googleProvider = new GoogleAuthProvider();
-export { app, db, auth };
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+export { app, db, auth, isFirebaseReady };
 
 export function handleFirestoreError(
   error: unknown,
@@ -60,13 +65,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth?.currentUser?.uid,
+      email: auth?.currentUser?.email,
+      emailVerified: auth?.currentUser?.emailVerified,
+      isAnonymous: auth?.currentUser?.isAnonymous,
+      tenantId: auth?.currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        auth?.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -79,15 +84,15 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (!db) return false;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firestore client is offline; using local cache.');
       return false;
     }
-    // Permission denied simply means server is reachable and rules are active.
     return true;
   }
 }

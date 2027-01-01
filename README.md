@@ -23,6 +23,17 @@ Aplikasi web operasional dapur yang dirancang **sangat sederhana, tombol besar, 
 
 ---
 
+## Cara Deploy ke Netlify (Otomatis dengan `netlify.toml`)
+
+Project ini sudah dilengkapi `netlify.toml`, `public/_redirects`, dan `.npmrc` (Node 22 + anti-cache SW agar tidak layar putih):
+
+1. Push proyek ini ke repository **GitHub**.
+2. Buka [app.netlify.com](https://app.netlify.com) → **Add new site → Import an existing project** → pilih repository GitHub Anda.
+3. Pengaturan build akan terisi otomatis dari `netlify.toml` (`npm run build` dan folder `dist`). Langsung klik **Deploy site**.
+4. Agar tombol **Masuk dengan Google** aktif di Netlify, buka **Firebase Console → Authentication → Settings → Authorized domains** lalu tambahkan domain `<nama-site>.netlify.app` Anda.
+
+---
+
 ## Cara Menjalankan Langsung di GitHub Pages (Gratis & Otomatis)
 
 Project ini sudah dilengkapi workflow otomatis di `.github/workflows/deploy.yml`:

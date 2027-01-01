@@ -12,6 +12,32 @@ export function formatRupiah(value: number): string {
   return 'Rp ' + safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
+/**
+ * Normalize Indonesian phone numbers to WhatsApp wa.me format (628...).
+ * Supports: 0812-3456-7890, +62 812 3456 7890, 81234567890, 620812...
+ */
+export function normalizeIndonesianPhone(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0062')) return `62${digits.slice(4)}`;
+  if (digits.startsWith('620')) return `62${digits.slice(3)}`;
+  if (digits.startsWith('62')) return digits;
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+  if (digits.startsWith('8')) return `62${digits}`;
+  return digits;
+}
+
+export function isValidWaPhone(raw: string): boolean {
+  const normalized = normalizeIndonesianPhone(raw);
+  return /^\d{9,15}$/.test(normalized);
+}
+
+export function buildWaLink(rawPhone: string, message: string): string {
+  const phone = normalizeIndonesianPhone(rawPhone);
+  if (!isValidWaPhone(phone)) return '';
+  return `https://wa.me/${phone}?text=${encodeURIComponent(message || '')}`;
+}
+
 export function getDaysUntilExpiry(expiryDate: string, todayStr: string): number {
   const exp = new Date(`${expiryDate}T00:00:00`).getTime();
   const today = new Date(`${todayStr}T00:00:00`).getTime();
@@ -51,6 +77,70 @@ export function calculateRecipeIngredients(recipe: Recipe, targetPortions: numbe
     ...ing,
     scaledAmount: Math.round(ing.amount * factor * 100) / 100,
   }));
+}
+
+export interface RecipeHppBreakdownItem {
+  stockItemId: string;
+  name: string;
+  amount: number;
+  unit: string;
+  unitCost: number;
+  lineCost: number;
+}
+
+export interface RecipeHppSummary {
+  items: RecipeHppBreakdownItem[];
+  totalBatchCost: number;
+  hppPerPortion: number;
+  sellingPrice: number;
+  grossProfitPerPortion: number;
+  foodCostPct: number;
+  marginPct: number;
+  health: 'sehat' | 'waspada' | 'tipis';
+  recommendedPriceAt: (targetFoodCostPct: number) => number;
+}
+
+export function calculateRecipeHpp(recipe: Recipe, stockItems: StockItem[]): RecipeHppSummary {
+  const safeBase = recipe.basePortions > 0 ? recipe.basePortions : 1;
+  const items: RecipeHppBreakdownItem[] = recipe.ingredients.map((ing) => {
+    const matched = stockItems.find((s) => s.id === ing.stockItemId);
+    const unitCost = matched ? matched.unitCost : 0;
+    const lineCost = Math.round(ing.amount * unitCost);
+    return {
+      stockItemId: ing.stockItemId,
+      name: matched?.name || ing.name,
+      amount: ing.amount,
+      unit: ing.unit,
+      unitCost,
+      lineCost,
+    };
+  });
+  const totalBatchCost = items.reduce((acc, i) => acc + i.lineCost, 0);
+  const hppPerPortion = Math.round(totalBatchCost / safeBase);
+  const sellingPrice = Math.max(0, recipe.price);
+  const grossProfitPerPortion = sellingPrice - hppPerPortion;
+  const foodCostPct = sellingPrice > 0 ? Math.round((hppPerPortion / sellingPrice) * 1000) / 10 : 0;
+  const marginPct = sellingPrice > 0 ? Math.round((grossProfitPerPortion / sellingPrice) * 1000) / 10 : 0;
+  const health: RecipeHppSummary['health'] =
+    foodCostPct <= 35 ? 'sehat' : foodCostPct <= 45 ? 'waspada' : 'tipis';
+
+  const recommendedPriceAt = (targetFoodCostPct: number) => {
+    const safePct = Math.max(10, Math.min(90, targetFoodCostPct));
+    const raw = hppPerPortion / (safePct / 100);
+    return Math.ceil(raw / 1000) * 1000;
+  };
+
+  return {
+    items,
+    totalBatchCost,
+    hppPerPortion,
+    sellingPrice,
+    grossProfitPerPortion,
+    foodCostPct,
+    marginPct,
+    health,
+    recommendedPriceAt,
+  };
 }
 
 export interface StockDeductionResult {
@@ -147,9 +237,10 @@ export function getActiveShiftLabel(hour: number): { name: string; range: string
 }
 
 export function getOrderElapsedMinutes(order: KitchenOrder, nowMs: number): number {
-  const endRef = order.status === 'selesai' || order.status === 'diantar'
-    ? order.completedAtMs || nowMs
-    : nowMs;
+  const endRef =
+    order.status === 'selesai' || order.status === 'diantar'
+      ? order.completedAtMs || nowMs
+      : nowMs;
   return Math.max(0, Math.floor((endRef - order.createdAtMs) / 60000));
 }
 

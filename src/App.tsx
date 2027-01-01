@@ -1,33 +1,45 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { AlertTriangle, BellRing, Menu, WifiOff, X } from 'lucide-react';
-import {
-  auth,
-  googleProvider,
-  testConnection,
-} from './lib/firebase';
+import { AlertTriangle, ArrowLeft, BellRing, CheckCircle2, Menu, WifiOff, X } from 'lucide-react';
+import { auth, googleProvider, isFirebaseReady, testConnection } from './lib/firebase';
 import type {
   ActiveTab,
+  ActivityAction,
+  ActivityLog,
   AttendanceRecord,
+  ChecklistPhase,
   ExpenseRecord,
   FoodWasteRecord,
+  HandoverNote,
   KitchenAlertToast,
   KitchenConfig,
   KitchenOrder,
   PrepTask,
+  Recipe,
+  RolePinMap,
+  SalesHistoryPoint,
+  ShiftChecklistItem,
+  StaffMember,
   StaffProfile,
   StockItem,
+  UserRole,
+  WaContact,
 } from './types/kitchen';
 import {
   CHEF_AVATAR_URL,
   INITIAL_CONFIG,
-  SEED_RECIPES,
+  createSeedActivityLogs,
   createSeedAttendance,
+  createSeedChecklists,
   createSeedExpenses,
+  createSeedHandoverNotes,
   createSeedHistory,
   createSeedOrders,
   createSeedPrepTasks,
+  createSeedRecipes,
+  createSeedStaffMembers,
   createSeedStock,
+  createSeedWaContacts,
   createSeedWaste,
   getTodayStr,
 } from './data/seedData';
@@ -35,8 +47,10 @@ import {
   deductStockForOrder,
   getStockStatus,
   isOrderOverdue,
+  normalizeIndonesianPhone,
 } from './utils/kitchenLogic';
-import { playKitchenBell, speakIndonesian } from './utils/sound';
+import { canManageKitchen, createDefaultRolePins, createPinRecord } from './utils/pinAuth';
+import { playKitchenBell, speakIndonesian, unlockKitchenAudio } from './utils/sound';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
@@ -49,19 +63,119 @@ import { RecipesView } from './components/RecipesView';
 import { KitchenDisplayView } from './components/KitchenDisplayView';
 import { FoodWasteView } from './components/FoodWasteView';
 import { ReportsView } from './components/ReportsView';
+import { TeamView } from './components/TeamView';
+import { HandoverView } from './components/HandoverView';
 import { GuideView } from './components/GuideView';
+import { SettingsView } from './components/SettingsView';
+import { WaShareModal } from './components/WaShareModal';
 
 const STORAGE_KEY = 'kitchen_helper_state_v1';
 const USER_KEY = 'kitchen_helper_user_v1';
+const LOGGED_OUT_KEY = 'kitchen_helper_logged_out_v1';
+const THEME_KEY = 'kitchen_helper_theme_v1';
+
+const VALID_TABS: ReadonlySet<ActiveTab> = new Set<ActiveTab>([
+  'dashboard',
+  'attendance',
+  'prep',
+  'stock',
+  'recipes',
+  'kds',
+  'waste',
+  'reports',
+  'team',
+  'handover',
+  'guide',
+  'settings',
+]);
+
+const ROLE_DISPLAY_NAMES: Record<UserRole, string> = {
+  owner: 'Admin / Owner / Manager',
+  head_chef: 'Head Chef',
+  cook: 'Cook / Commis',
+  helper: 'Helper / Steward',
+};
+
+function safeReadStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeWriteStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore private mode / quota errors
+  }
+}
+
+function safeRemoveStorage(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore private mode errors
+  }
+}
+
+function readTabFromHash(): ActiveTab {
+  if (typeof window === 'undefined') return 'dashboard';
+  const raw = window.location.hash.replace(/^#/, '').trim() as ActiveTab;
+  return VALID_TABS.has(raw) ? raw : 'dashboard';
+}
 
 interface PersistedState {
   config: KitchenConfig;
   stockItems: StockItem[];
+  recipes: Recipe[];
   orders: KitchenOrder[];
   prepTasks: PrepTask[];
   attendance: AttendanceRecord[];
   wastes: FoodWasteRecord[];
   expenses: ExpenseRecord[];
+  salesHistory: SalesHistoryPoint[];
+  staffMembers: StaffMember[];
+  waContacts: WaContact[];
+  checklists: ShiftChecklistItem[];
+  handoverNotes: HandoverNote[];
+  activityLogs: ActivityLog[];
+  rolePins: RolePinMap;
+}
+
+function mergeRolePins(candidate?: Partial<RolePinMap>): RolePinMap {
+  const defaults = createDefaultRolePins();
+  if (!candidate) return defaults;
+  return {
+    owner: candidate.owner?.hash && candidate.owner?.salt ? candidate.owner : defaults.owner,
+    head_chef:
+      candidate.head_chef?.hash && candidate.head_chef?.salt
+        ? candidate.head_chef
+        : defaults.head_chef,
+    cook: candidate.cook?.hash && candidate.cook?.salt ? candidate.cook : defaults.cook,
+    helper: candidate.helper?.hash && candidate.helper?.salt ? candidate.helper : defaults.helper,
+  };
+}
+
+function createFreshState(): PersistedState {
+  return {
+    config: INITIAL_CONFIG,
+    stockItems: createSeedStock(),
+    recipes: createSeedRecipes(),
+    orders: createSeedOrders(),
+    prepTasks: createSeedPrepTasks(),
+    attendance: createSeedAttendance(),
+    wastes: createSeedWaste(),
+    expenses: createSeedExpenses(),
+    salesHistory: createSeedHistory(),
+    staffMembers: createSeedStaffMembers(),
+    waContacts: createSeedWaContacts(),
+    checklists: createSeedChecklists(),
+    handoverNotes: createSeedHandoverNotes(),
+    activityLogs: createSeedActivityLogs(),
+    rolePins: createDefaultRolePins(),
+  };
 }
 
 function loadInitialState(): PersistedState {
@@ -73,26 +187,42 @@ function loadInitialState(): PersistedState {
         return {
           config: parsed.config || INITIAL_CONFIG,
           stockItems: parsed.stockItems,
+          recipes:
+            Array.isArray(parsed.recipes) && parsed.recipes.length > 0
+              ? parsed.recipes
+              : createSeedRecipes(),
           orders: parsed.orders,
           prepTasks: parsed.prepTasks,
           attendance: parsed.attendance || createSeedAttendance(),
           wastes: parsed.wastes || createSeedWaste(),
           expenses: parsed.expenses || createSeedExpenses(),
+          salesHistory:
+            Array.isArray(parsed.salesHistory) && parsed.salesHistory.length > 0
+              ? parsed.salesHistory
+              : createSeedHistory(),
+          staffMembers: Array.isArray(parsed.staffMembers)
+            ? parsed.staffMembers
+            : createSeedStaffMembers(),
+          waContacts: Array.isArray(parsed.waContacts)
+            ? parsed.waContacts
+            : createSeedWaContacts(),
+          checklists: Array.isArray(parsed.checklists)
+            ? parsed.checklists
+            : createSeedChecklists(),
+          handoverNotes: Array.isArray(parsed.handoverNotes)
+            ? parsed.handoverNotes
+            : createSeedHandoverNotes(),
+          activityLogs: Array.isArray(parsed.activityLogs)
+            ? parsed.activityLogs
+            : createSeedActivityLogs(),
+          rolePins: mergeRolePins(parsed.rolePins),
         };
       }
     }
   } catch {
     // fallback to seed
   }
-  return {
-    config: INITIAL_CONFIG,
-    stockItems: createSeedStock(),
-    orders: createSeedOrders(),
-    prepTasks: createSeedPrepTasks(),
-    attendance: createSeedAttendance(),
-    wastes: createSeedWaste(),
-    expenses: createSeedExpenses(),
-  };
+  return createFreshState();
 }
 
 function loadInitialUser(): StaffProfile | null {
@@ -116,21 +246,67 @@ function loadInitialUser(): StaffProfile | null {
   return null;
 }
 
+function makeActivityEntry(
+  actorName: string,
+  actorRole: UserRole,
+  action: ActivityAction,
+  module: string,
+  detail: string
+): ActivityLog {
+  return {
+    id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    timestampMs: Date.now(),
+    actorName,
+    actorRole,
+    action,
+    module,
+    detail,
+  };
+}
+
+function prependActivity(prevLogs: ActivityLog[], entry: ActivityLog): ActivityLog[] {
+  return [entry, ...prevLogs].slice(0, 150);
+}
+
 function KitchenHelperApp() {
   const isOnline = useOnlineStatus();
   const [user, setUser] = useState<StaffProfile | null>(() => loadInitialUser());
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => readTabFromHash());
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    safeReadStorage(THEME_KEY) === 'dark' ? 'dark' : 'light'
+  );
   const [simpleMode, setSimpleMode] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toasts, setToasts] = useState<KitchenAlertToast[]>([]);
   const [data, setData] = useState<PersistedState>(() => loadInitialState());
-  const [salesHistory] = useState(() => createSeedHistory());
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [waModal, setWaModal] = useState<{
+    open: boolean;
+    title?: string;
+    message: string;
+    defaultPhone?: string;
+  }>({ open: false, message: '' });
 
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const authAttemptRef = useRef(0);
+  const authTimeoutRef = useRef<number | null>(null);
+  const suppressAutoGoogleRef = useRef<boolean>(
+    (() => {
+      const loggedOut = safeReadStorage(LOGGED_OUT_KEY) === '1';
+      if (loggedOut) return true;
+      const rawUser = safeReadStorage(USER_KEY);
+      if (!rawUser) return false;
+      try {
+        const parsed = JSON.parse(rawUser) as StaffProfile;
+        return parsed.authMode === 'demo';
+      } catch {
+        return false;
+      }
+    })()
+  );
   const todayStr = getTodayStr();
 
   const pushToast = useCallback((tone: KitchenAlertToast['tone'], title: string, message: string) => {
@@ -141,37 +317,126 @@ function KitchenHelperApp() {
     }, 5500);
   }, []);
 
+  // Sync Soft Pastel Y2K light/dark mode class and browser theme-color
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    safeWriteStorage(THEME_KEY, theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#0e0b1a' : '#7c3aed');
+    }
+  }, [theme]);
+
+  // Unlock Web Audio API on first user gesture so repeating KDS alarm works on Netlify/mobile
+  useEffect(() => {
+    const unlock = () => unlockKitchenAudio();
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
   // Test Firebase connectivity once at startup
   useEffect(() => {
+    if (!isFirebaseReady) return;
     testConnection().catch(() => {});
   }, []);
 
-  // Subscribe to Firebase Auth changes
+  const clearAuthTimeout = useCallback(() => {
+    if (authTimeoutRef.current !== null) {
+      window.clearTimeout(authTimeoutRef.current);
+      authTimeoutRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (fbUser) => {
-      if (fbUser) {
-        const profile: StaffProfile = {
-          uid: fbUser.uid,
-          name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Staff Dapur',
-          email: fbUser.email || '',
-          role: 'head_chef',
-          avatarUrl: fbUser.photoURL || CHEF_AVATAR_URL,
-          authMode: 'google',
-        };
-        setUser(profile);
-        localStorage.setItem(USER_KEY, JSON.stringify(profile));
+    return () => clearAuthTimeout();
+  }, [clearAuthTimeout]);
+
+  // Sync active tab with browser Back/Forward buttons via URL hash
+  const navigateToTab = useCallback((tab: ActiveTab, replace = false) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+    if (typeof window === 'undefined') return;
+    const nextHash = `#${tab}`;
+    if (window.location.hash !== nextHash) {
+      if (replace) {
+        window.history.replaceState(null, '', nextHash);
+      } else {
+        window.history.pushState(null, '', nextHash);
       }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopOrHash = () => {
+      setActiveTab(readTabFromHash());
+      setMobileMenuOpen(false);
+    };
+    window.addEventListener('popstate', onPopOrHash);
+    window.addEventListener('hashchange', onPopOrHash);
+    return () => {
+      window.removeEventListener('popstate', onPopOrHash);
+      window.removeEventListener('hashchange', onPopOrHash);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
+  // Subscribe to Firebase Auth changes safely without overriding logout, demo choice, or saved role
+  useEffect(() => {
+    if (!auth) return;
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      if (!fbUser) return;
+      if (suppressAutoGoogleRef.current) return;
+      if (safeReadStorage(LOGGED_OUT_KEY) === '1') return;
+
+      let savedRole: UserRole = 'head_chef';
+      let savedName = fbUser.displayName || fbUser.email?.split('@')[0] || 'Staff Dapur';
+      const rawExisting = safeReadStorage(USER_KEY);
+      if (rawExisting) {
+        try {
+          const parsed = JSON.parse(rawExisting) as StaffProfile;
+          if (parsed.uid === fbUser.uid) {
+            savedRole = parsed.role || 'head_chef';
+            savedName = parsed.name || savedName;
+          }
+        } catch {
+          // ignore invalid JSON
+        }
+      }
+
+      const profile: StaffProfile = {
+        uid: fbUser.uid,
+        name: savedName,
+        email: fbUser.email || '',
+        role: savedRole,
+        avatarUrl: fbUser.photoURL || CHEF_AVATAR_URL,
+        authMode: 'google',
+      };
+      setUser(profile);
+      safeWriteStorage(USER_KEY, JSON.stringify(profile));
     });
     return unsub;
   }, []);
 
   // Persist state to localStorage + BroadcastChannel for real-time multi-tab sync
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch {
-      // ignore quota errors
-    }
+    safeWriteStorage(STORAGE_KEY, JSON.stringify(data));
   }, [data]);
 
   useEffect(() => {
@@ -194,6 +459,36 @@ function KitchenHelperApp() {
     });
   }, []);
 
+  const logActivity = useCallback(
+    (
+      action: ActivityAction,
+      module: string,
+      detail: string,
+      actorOverride?: { name: string; role: UserRole }
+    ) => {
+      const actorName = actorOverride?.name || user?.name || 'Tim Dapur';
+      const actorRole = actorOverride?.role || user?.role || 'helper';
+      const entry = makeActivityEntry(actorName, actorRole, action, module, detail);
+      commitData((prev) => ({
+        ...prev,
+        activityLogs: prependActivity(prev.activityLogs, entry),
+      }));
+    },
+    [commitData, user]
+  );
+
+  const openWaShare = useCallback(
+    (message: string, defaultPhone?: string, title?: string) => {
+      setWaModal({
+        open: true,
+        message,
+        defaultPhone: defaultPhone || data.config.headChefPhone,
+        title: title || 'Kirim ke WhatsApp',
+      });
+    },
+    [data.config.headChefPhone]
+  );
+
   // Update timer every 15s for overdue checks
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 15000);
@@ -205,7 +500,7 @@ function KitchenHelperApp() {
     [data.orders]
   );
 
-  // Repeating alarm sound continuously while there is any unaccepted 'baru' order!
+  // Repeating alarm sound continuously while there is any unaccepted 'baru' order
   useEffect(() => {
     if (!user || !soundEnabled || unacceptedOrders.length === 0) return;
     const ring = () => playKitchenBell('new_order');
@@ -213,54 +508,292 @@ function KitchenHelperApp() {
     return () => window.clearInterval(id);
   }, [user, soundEnabled, unacceptedOrders.length]);
 
+  const handleCancelGoogleLogin = useCallback(() => {
+    authAttemptRef.current += 1;
+    clearAuthTimeout();
+    setAuthLoading(false);
+    setAuthError(null);
+  }, [clearAuthTimeout]);
+
   const handleGoogleLogin = async () => {
+    unlockKitchenAudio();
+    if (!auth) {
+      setAuthError('Koneksi Google belum aktif. Silakan langsung pilih peran staff di bawah.');
+      return;
+    }
+    clearAuthTimeout();
+    suppressAutoGoogleRef.current = false;
+    safeRemoveStorage(LOGGED_OUT_KEY);
+    const attemptId = authAttemptRef.current + 1;
+    authAttemptRef.current = attemptId;
     setAuthLoading(true);
     setAuthError(null);
+
+    authTimeoutRef.current = window.setTimeout(() => {
+      if (authAttemptRef.current !== attemptId) return;
+      authAttemptRef.current += 1;
+      setAuthLoading(false);
+      setAuthError(
+        'Jendela login Google tidak merespons atau tertutup di belakang layar. Tekan coba lagi, atau langsung pilih peran staff di bawah.'
+      );
+    }, 20000);
+
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      if (authAttemptRef.current !== attemptId) return;
+      clearAuthTimeout();
       const profile: StaffProfile = {
         uid: cred.user.uid,
-        name: cred.user.displayName || 'Staff Dapur',
+        name: cred.user.displayName || cred.user.email?.split('@')[0] || 'Staff Dapur',
         email: cred.user.email || '',
         role: 'head_chef',
         avatarUrl: cred.user.photoURL || CHEF_AVATAR_URL,
         authMode: 'google',
       };
       setUser(profile);
-      localStorage.setItem(USER_KEY, JSON.stringify(profile));
+      safeWriteStorage(USER_KEY, JSON.stringify(profile));
+      logActivity('login', 'Akses', `Masuk via Google sebagai ${profile.name}.`, profile);
+      navigateToTab('dashboard', true);
       pushToast('success', 'Berhasil Masuk', `Selamat bertugas, ${profile.name}!`);
-    } catch {
-      setAuthError('Login Google dibatalkan atau pop-up diblokir. Anda tetap bisa langsung pilih peran di bawah.');
+    } catch (err: unknown) {
+      if (authAttemptRef.current !== attemptId) return;
+      clearAuthTimeout();
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        const host =
+          typeof window !== 'undefined' ? window.location.hostname : 'domain-netlify-anda';
+        setAuthError(
+          `Domain "${host}" belum diizinkan di Firebase. Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains, atau langsung pilih peran staff di bawah.`
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthError(
+          'Pop-up login diblokir browser. Izinkan pop-up untuk situs ini atau langsung pilih peran staff di bawah.'
+        );
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setAuthError(
+          'Login Google dibatalkan. Anda bisa coba lagi kapan saja atau langsung pilih peran staff di bawah.'
+        );
+      } else if (code === 'auth/operation-not-supported-in-this-environment') {
+        setAuthError(
+          'Browser ini tidak mendukung pop-up Google Login (misalnya browser bawaan aplikasi). Buka di Chrome/Safari atau langsung pilih peran staff di bawah.'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError(
+          'Koneksi internet bermasalah saat menghubungi Google. Cek jaringan atau langsung pilih peran staff di bawah.'
+        );
+      } else {
+        setAuthError(
+          `Login Google gagal${code ? ` (${code})` : ''}. Anda tetap bisa langsung pilih peran staff di bawah.`
+        );
+      }
     } finally {
-      setAuthLoading(false);
+      if (authAttemptRef.current === attemptId) {
+        clearAuthTimeout();
+        setAuthLoading(false);
+      }
     }
   };
 
   const handleDemoLogin = (profile: StaffProfile) => {
+    unlockKitchenAudio();
+    authAttemptRef.current += 1;
+    clearAuthTimeout();
+    setAuthLoading(false);
+    setAuthError(null);
+    suppressAutoGoogleRef.current = true;
+    safeRemoveStorage(LOGGED_OUT_KEY);
+    if (auth) {
+      signOut(auth).catch(() => {});
+    }
     setUser(profile);
-    localStorage.setItem(USER_KEY, JSON.stringify(profile));
+    safeWriteStorage(USER_KEY, JSON.stringify(profile));
+    logActivity(
+      'login',
+      'Akses',
+      `Masuk pakai PIN sebagai ${ROLE_DISPLAY_NAMES[profile.role]}.`,
+      profile
+    );
     if (profile.role === 'owner') {
-      setActiveTab('reports');
+      navigateToTab('reports', true);
     } else if (profile.role === 'cook') {
-      setActiveTab('kds');
+      navigateToTab('kds', true);
     } else {
-      setActiveTab('dashboard');
+      navigateToTab('dashboard', true);
     }
   };
 
+  const handleChangeRole = useCallback(
+    (nextRole: UserRole) => {
+      setUser((prev) => {
+        if (!prev) return prev;
+        const updated: StaffProfile = { ...prev, role: nextRole };
+        safeWriteStorage(USER_KEY, JSON.stringify(updated));
+        const entry = makeActivityEntry(
+          updated.name,
+          nextRole,
+          'ganti_peran',
+          'Pengaturan',
+          `Berpindah peran ke ${ROLE_DISPLAY_NAMES[nextRole]} (terverifikasi PIN).`
+        );
+        commitData((d) => ({ ...d, activityLogs: prependActivity(d.activityLogs, entry) }));
+        return updated;
+      });
+      pushToast('success', 'Peran Diganti!', `Sip! Sekarang mode kamu ${ROLE_DISPLAY_NAMES[nextRole]}.`);
+    },
+    [commitData, pushToast]
+  );
+
+  const handleUpdateRolePin = useCallback(
+    async (role: UserRole, newPin: string) => {
+      if (!user || !canManageKitchen(user.role)) return;
+      const record = await createPinRecord(newPin);
+      const entry = makeActivityEntry(
+        user.name,
+        user.role,
+        'ubah_pin',
+        'Keamanan PIN',
+        `Mengubah PIN akses untuk peran ${ROLE_DISPLAY_NAMES[role]}.`
+      );
+      commitData((prev) => ({
+        ...prev,
+        rolePins: { ...prev.rolePins, [role]: record },
+        activityLogs: prependActivity(prev.activityLogs, entry),
+      }));
+      pushToast('success', 'PIN Diperbarui!', `PIN baru untuk ${ROLE_DISPLAY_NAMES[role]} udah aktif.`);
+    },
+    [commitData, pushToast, user]
+  );
+
+  const handleUpdateProfileName = useCallback((nextName: string) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updated: StaffProfile = { ...prev, name: nextName };
+      safeWriteStorage(USER_KEY, JSON.stringify(updated));
+      return updated;
+    });
+  }, []);
+
+  const handleResetDemoData = useCallback(() => {
+    if (!user || !canManageKitchen(user.role)) return;
+    const fresh = createFreshState();
+    fresh.activityLogs = [
+      makeActivityEntry(
+        user.name,
+        user.role,
+        'reset',
+        'Pengaturan',
+        'Mereset seluruh data dapur kembali ke setelan awal.'
+      ),
+    ];
+    setData(fresh);
+    safeWriteStorage(STORAGE_KEY, JSON.stringify(fresh));
+    channelRef.current?.postMessage({ type: 'STATE_UPDATE', payload: fresh });
+    pushToast('info', 'Data Balik Fresh!', 'Semua data contoh & PIN udah direset ke awal.');
+  }, [pushToast, user]);
+
   const handleLogout = async () => {
+    authAttemptRef.current += 1;
+    clearAuthTimeout();
+    setAuthLoading(false);
+    setAuthError(null);
+    setMobileMenuOpen(false);
+    setSimpleMode(false);
+    suppressAutoGoogleRef.current = true;
+    safeWriteStorage(LOGGED_OUT_KEY, '1');
+    safeRemoveStorage(USER_KEY);
+    setUser(null);
+    navigateToTab('dashboard', true);
     try {
-      if (user?.authMode === 'google') {
+      if (auth) {
         await signOut(auth);
       }
     } catch {
-      // ignore
+      // ignore sign-out error
     }
-    localStorage.removeItem(USER_KEY);
-    setUser(null);
   };
 
-  // Stock & Order mutations with automatic stock deduction
+  // WA Contact CRUD
+  const handleAddWaContact = useCallback(
+    (contact: Omit<WaContact, 'id'>) => {
+      const normalized = normalizeIndonesianPhone(contact.phone);
+      const created: WaContact = {
+        ...contact,
+        id: `wa-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        phone: normalized,
+      };
+      commitData((prev) => ({
+        ...prev,
+        waContacts: [created, ...prev.waContacts],
+        activityLogs: user
+          ? prependActivity(
+              prev.activityLogs,
+              makeActivityEntry(
+                user.name,
+                user.role,
+                'tambah',
+                'Kontak WA',
+                `Menambah kontak WA ${created.name} (+${created.phone}).`
+              )
+            )
+          : prev.activityLogs,
+      }));
+      pushToast('success', 'Kontak WA Disimpan', `${created.name} siap dipilih pas kirim pesan.`);
+    },
+    [commitData, pushToast, user]
+  );
+
+  const handleUpdateWaContact = useCallback(
+    (contact: WaContact) => {
+      const updated: WaContact = {
+        ...contact,
+        phone: normalizeIndonesianPhone(contact.phone),
+      };
+      commitData((prev) => ({
+        ...prev,
+        waContacts: prev.waContacts.map((c) => (c.id === updated.id ? updated : c)),
+        activityLogs: user
+          ? prependActivity(
+              prev.activityLogs,
+              makeActivityEntry(
+                user.name,
+                user.role,
+                'edit',
+                'Kontak WA',
+                `Memperbarui kontak WA ${updated.name}.`
+              )
+            )
+          : prev.activityLogs,
+      }));
+      pushToast('success', 'Kontak Diupdate', `${updated.name} berhasil disimpan.`);
+    },
+    [commitData, pushToast, user]
+  );
+
+  const handleDeleteWaContact = useCallback(
+    (id: string) => {
+      const target = data.waContacts.find((c) => c.id === id);
+      commitData((prev) => ({
+        ...prev,
+        waContacts: prev.waContacts.filter((c) => c.id !== id),
+        activityLogs: user
+          ? prependActivity(
+              prev.activityLogs,
+              makeActivityEntry(
+                user.name,
+                user.role,
+                'hapus',
+                'Kontak WA',
+                `Menghapus kontak WA ${target?.name || id}.`
+              )
+            )
+          : prev.activityLogs,
+      }));
+      pushToast('info', 'Kontak Dihapus', 'Kontak WA sudah dihapus dari buku kontak.');
+    },
+    [commitData, data.waContacts, pushToast, user]
+  );
+
+  // Stock & Order mutations using LIVE recipes
   const handleCreateOrder = (
     tableNumber: string,
     customerName: string,
@@ -268,11 +801,19 @@ function KitchenHelperApp() {
     qty: number,
     notes: string
   ) => {
-    const recipe = SEED_RECIPES.find((r) => r.id === recipeId) || SEED_RECIPES[0];
-    const orderNum = 44 + data.orders.length;
+    const recipe = data.recipes.find((r) => r.id === recipeId) || data.recipes[0];
+    if (!recipe) {
+      pushToast('warning', 'Menu Kosong', 'Tambahkan minimal 1 resep dulu sebelum bikin order.');
+      return;
+    }
+    const maxNum = data.orders.reduce((max, o) => {
+      const parsed = parseInt(o.orderCode.replace(/\D/g, ''), 10);
+      return Number.isFinite(parsed) && parsed > max ? parsed : max;
+    }, 43);
+    const orderNum = maxNum + 1;
     const newOrder: KitchenOrder = {
       id: `ord-${Date.now()}`,
-      orderCode: `#0${orderNum}`,
+      orderCode: `#${String(orderNum).padStart(3, '0')}`,
       tableNumber,
       customerName,
       items: [
@@ -290,12 +831,24 @@ function KitchenHelperApp() {
       stockDeducted: true,
     };
 
-    const deduction = deductStockForOrder(data.stockItems, SEED_RECIPES, newOrder, todayStr);
+    const deduction = deductStockForOrder(data.stockItems, data.recipes, newOrder, todayStr);
 
     commitData((prev) => ({
       ...prev,
       orders: [newOrder, ...prev.orders],
       stockItems: deduction.updatedStock,
+      activityLogs: user
+        ? prependActivity(
+            prev.activityLogs,
+            makeActivityEntry(
+              user.name,
+              user.role,
+              'tambah',
+              'Order KDS',
+              `Membuat order ${newOrder.orderCode} (${tableNumber}) - ${qty}x ${recipe.name}.`
+            )
+          )
+        : prev.activityLogs,
     }));
 
     if (soundEnabled) {
@@ -325,7 +878,7 @@ function KitchenHelperApp() {
       const target = prev.orders.find((o) => o.id === orderId);
       let nextStock = prev.stockItems;
       if (target && !target.stockDeducted) {
-        nextStock = deductStockForOrder(prev.stockItems, SEED_RECIPES, target, todayStr).updatedStock;
+        nextStock = deductStockForOrder(prev.stockItems, prev.recipes, target, todayStr).updatedStock;
       }
       return {
         ...prev,
@@ -380,11 +933,15 @@ function KitchenHelperApp() {
     ).padStart(2, '0')}`;
     return key === todayStr;
   }).length;
+  const staffNames = useMemo(() => data.staffMembers.map((m) => m.name), [data.staffMembers]);
 
   if (!user) {
     return (
       <LoginScreen
+        rolePins={data.rolePins}
         onGoogleLogin={handleGoogleLogin}
+        onCancelGoogleLogin={handleCancelGoogleLogin}
+        onDismissAuthError={() => setAuthError(null)}
         onDemoLogin={handleDemoLogin}
         authLoading={authLoading}
         authError={authError}
@@ -393,13 +950,10 @@ function KitchenHelperApp() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen y2k-canvas text-[#1f1735] dark:text-[#f5f2ff] transition-colors duration-200">
       <SidebarNav
         activeTab={activeTab}
-        onSelect={(tab) => {
-          setActiveTab(tab);
-          setMobileMenuOpen(false);
-        }}
+        onSelect={navigateToTab}
         user={user}
         onLogout={handleLogout}
         pendingOrdersCount={pendingOrdersCount}
@@ -408,11 +962,11 @@ function KitchenHelperApp() {
       />
 
       {/* Mobile compact header */}
-      <header className="lg:hidden sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 h-14 flex items-center justify-between gap-3 no-print">
+      <header className="lg:hidden sticky top-0 z-30 bg-white/88 dark:bg-[#151026]/92 backdrop-blur-md border-b border-[#eae5f5] dark:border-[#2b2246] px-4 h-14 flex items-center justify-between gap-3 no-print">
         <button
           type="button"
-          onClick={() => setActiveTab('dashboard')}
-          className="text-lg font-extrabold text-slate-900 whitespace-nowrap"
+          onClick={() => navigateToTab('dashboard')}
+          className="font-display text-lg font-extrabold text-[#1f1735] dark:text-[#f5f2ff] whitespace-nowrap"
         >
           Kitchen Helper
         </button>
@@ -420,8 +974,8 @@ function KitchenHelperApp() {
           {unacceptedOrders.length > 0 && (
             <button
               type="button"
-              onClick={() => setActiveTab('kds')}
-              className="min-h-[38px] px-3 rounded-lg bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1"
+              onClick={() => navigateToTab('kds')}
+              className="min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-[#e11d48] to-[#f43f5e] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
             >
               <BellRing className="w-4 h-4" />
               {unacceptedOrders.length} Baru
@@ -431,7 +985,7 @@ function KitchenHelperApp() {
             type="button"
             aria-label="Menu lainnya"
             onClick={() => setMobileMenuOpen(true)}
-            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-slate-700"
+            className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-[#3b3054] dark:text-[#d5cdee] hover:bg-[#f2edff] dark:hover:bg-[#231b3d]"
           >
             <Menu className="w-6 h-6" />
           </button>
@@ -442,18 +996,20 @@ function KitchenHelperApp() {
       {mobileMenuOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex">
           <div
-            className="fixed inset-0 bg-slate-900/50"
+            className="fixed inset-0 bg-[#120d24]/55 backdrop-blur-sm"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative ml-auto w-72 max-w-[85vw] bg-white h-full p-5 flex flex-col justify-between shadow-xl">
-            <div className="space-y-4">
+          <div className="relative ml-auto w-72 max-w-[85vw] bg-white dark:bg-[#181329] h-full p-5 flex flex-col justify-between shadow-xl border-l border-[#eae5f5] dark:border-[#2b2246]">
+            <div className="space-y-4 overflow-y-auto">
               <div className="flex items-center justify-between">
-                <span className="text-xl font-extrabold text-slate-900">Semua Menu</span>
+                <span className="font-display text-xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff]">
+                  Semua Menu
+                </span>
                 <button
                   type="button"
                   aria-label="Tutup menu"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="min-h-[44px] min-w-[44px] rounded-xl hover:bg-slate-100 flex items-center justify-center"
+                  className="min-h-[44px] min-w-[44px] rounded-xl hover:bg-[#f2edff] dark:hover:bg-[#2b2246] text-[#3b3054] dark:text-[#d5cdee] flex items-center justify-center"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -464,25 +1020,25 @@ function KitchenHelperApp() {
                     ['dashboard', 'Beranda'],
                     ['attendance', 'Absen Shift'],
                     ['prep', 'Prep List Harian'],
+                    ['handover', 'Serah Terima & Checklist'],
                     ['stock', 'Stok Dapur & Expired'],
                     ['kds', 'Order Masuk (KDS)'],
-                    ['recipes', 'Resep Standar (SOP)'],
+                    ['recipes', 'Resep, SOP & HPP'],
                     ['waste', 'Food Waste / Buangan'],
-                    ['reports', 'Laporan Owner'],
-                    ['guide', 'Cara Pakai (3 Langkah)'],
+                    ['reports', 'Laporan Cuan Owner'],
+                    ['team', 'Tim & Jadwal Shift'],
+                    ['guide', 'Cara Pakai (3 Step)'],
+                    ['settings', 'Pengaturan, PIN & WA'],
                   ] as const
                 ).map(([id, label]) => (
                   <button
                     key={id}
                     type="button"
-                    onClick={() => {
-                      setActiveTab(id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full min-h-[48px] px-4 rounded-xl text-left font-bold text-base ${
+                    onClick={() => navigateToTab(id)}
+                    className={`w-full min-h-[44px] px-4 rounded-2xl text-left font-bold text-sm transition ${
                       activeTab === id
-                        ? 'bg-emerald-700 text-white'
-                        : 'text-slate-700 hover:bg-slate-100'
+                        ? 'bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] text-white'
+                        : 'text-[#3b3054] dark:text-[#d5cdee] hover:bg-[#f2edff] dark:hover:bg-[#231b3d]'
                     }`}
                   >
                     {label}
@@ -490,13 +1046,23 @@ function KitchenHelperApp() {
                 ))}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="w-full min-h-[48px] rounded-xl border border-slate-300 font-bold text-slate-800"
-            >
-              Keluar Akun
-            </button>
+            <div className="space-y-3 pt-4 border-t border-[#eae5f5] dark:border-[#2b2246]">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-[#1f1735] dark:text-[#f5f2ff] truncate">
+                  {user.name}
+                </p>
+                {user.email && (
+                  <p className="text-xs text-[#6b5f87] dark:text-[#9f93be] truncate">{user.email}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full min-h-[48px] rounded-2xl border border-[#dfd7f2] dark:border-[#342a54] hover:bg-[#ffe2ea] dark:hover:bg-[#3a162a] font-bold text-[#2c2047] dark:text-[#f1ecff] transition"
+              >
+                Keluar / Ganti Akun
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -505,15 +1071,30 @@ function KitchenHelperApp() {
       {!isOnline && (
         <div
           role="status"
-          className="lg:ml-64 bg-amber-600 text-white px-4 py-3 text-sm sm:text-base font-bold flex items-center justify-center gap-2 no-print"
+          className="lg:ml-64 bg-gradient-to-r from-[#f59e0b] to-[#ea580c] text-white px-4 py-3 text-sm sm:text-base font-bold flex items-center justify-center gap-2 no-print"
         >
           <WifiOff className="w-5 h-5 shrink-0" />
-          <span>Internet mati, data tetap tersimpan, nanti otomatis terkirim</span>
+          <span>
+            Sinyal lagi ngambek, tenang—datamu tetap aman dan bakal nyinkron sendiri pas online.
+          </span>
         </div>
       )}
 
       {/* Main Content */}
       <main className="lg:ml-64 px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10 max-w-7xl mx-auto">
+        {activeTab !== 'dashboard' && (
+          <div className="lg:hidden mb-4 no-print">
+            <button
+              type="button"
+              onClick={() => navigateToTab('dashboard')}
+              className="min-h-[44px] px-4 rounded-2xl y2k-card text-[#2c2047] dark:text-[#f1ecff] font-bold text-sm inline-flex items-center gap-2"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Balik ke Beranda</span>
+            </button>
+          </div>
+        )}
+
         {activeTab === 'dashboard' && (
           <DashboardView
             user={user}
@@ -527,7 +1108,8 @@ function KitchenHelperApp() {
             onToggleSimpleMode={() => setSimpleMode((v) => !v)}
             soundEnabled={soundEnabled}
             onToggleSound={() => setSoundEnabled((v) => !v)}
-            onNavigate={setActiveTab}
+            onNavigate={navigateToTab}
+            onOpenWaShare={(msg, phone) => openWaShare(msg, phone, 'Kirim Update via WhatsApp')}
           />
         )}
 
@@ -535,11 +1117,69 @@ function KitchenHelperApp() {
           <AttendanceView
             user={user}
             config={data.config}
-            onUpdateConfig={(next) => commitData((prev) => ({ ...prev, config: next }))}
+            onUpdateConfig={(next) => {
+              commitData((prev) => ({
+                ...prev,
+                config: {
+                  ...next,
+                  headChefPhone: normalizeIndonesianPhone(next.headChefPhone) || next.headChefPhone,
+                },
+              }));
+            }}
             records={data.attendance}
-            onAddRecord={(rec) =>
-              commitData((prev) => ({ ...prev, attendance: [rec, ...prev.attendance] }))
-            }
+            onAddRecord={(rec) => {
+              commitData((prev) => ({
+                ...prev,
+                attendance: [rec, ...prev.attendance],
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'tambah',
+                    'Absen',
+                    `Absen masuk ${rec.staffName} jam ${rec.checkInTime} (${rec.status}).`
+                  )
+                ),
+              }));
+            }}
+            onUpdateRecord={(rec) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                attendance: prev.attendance.map((r) => (r.id === rec.id ? rec : r)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Absen',
+                    `Mengedit absen ${rec.staffName} (${rec.date}).`
+                  )
+                ),
+              }));
+              pushToast('success', 'Absen Diperbarui', `Data absen ${rec.staffName} udah diupdate.`);
+            }}
+            onDeleteRecord={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              const target = data.attendance.find((r) => r.id === id);
+              commitData((prev) => ({
+                ...prev,
+                attendance: prev.attendance.filter((r) => r.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Absen',
+                    `Menghapus absen ${target?.staffName || id} (${target?.date || ''}).`
+                  )
+                ),
+              }));
+              pushToast('info', 'Absen Dihapus', 'Catatan absen sudah dihapus.');
+            }}
             onCheckOut={(recordId) => {
               const now = new Date();
               const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
@@ -560,17 +1200,81 @@ function KitchenHelperApp() {
           <PrepListView
             user={user}
             tasks={data.prepTasks}
-            onToggleTask={(id) =>
+            staffNames={staffNames}
+            onToggleTask={(id) => {
+              const target = data.prepTasks.find((t) => t.id === id);
               commitData((prev) => ({
                 ...prev,
                 prepTasks: prev.prepTasks.map((t) =>
                   t.id === id ? { ...t, completed: !t.completed } : t
                 ),
-              }))
-            }
-            onAddTask={(task) =>
-              commitData((prev) => ({ ...prev, prepTasks: [task, ...prev.prepTasks] }))
-            }
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'ceklis',
+                    'Prep List',
+                    `${target?.completed ? 'Membuka kembali' : 'Menyelesaikan'} misi "${target?.title || id}".`
+                  )
+                ),
+              }));
+            }}
+            onAddTask={(task) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                prepTasks: [task, ...prev.prepTasks],
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'tambah',
+                    'Prep List',
+                    `Menambah misi prep "${task.title}".`
+                  )
+                ),
+              }));
+              pushToast('success', 'Misi Ditambahkan', `${task.title} masuk prep list.`);
+            }}
+            onUpdateTask={(task) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                prepTasks: prev.prepTasks.map((t) => (t.id === task.id ? task : t)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Prep List',
+                    `Mengedit misi prep "${task.title}".`
+                  )
+                ),
+              }));
+              pushToast('success', 'Misi Diupdate', `${task.title} berhasil disimpan.`);
+            }}
+            onDeleteTask={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              const target = data.prepTasks.find((t) => t.id === id);
+              commitData((prev) => ({
+                ...prev,
+                prepTasks: prev.prepTasks.filter((t) => t.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Prep List',
+                    `Menghapus misi prep "${target?.title || id}".`
+                  )
+                ),
+              }));
+              pushToast('info', 'Misi Dihapus', 'Tugas prep telah dihapus.');
+            }}
           />
         )}
 
@@ -579,9 +1283,60 @@ function KitchenHelperApp() {
             user={user}
             items={data.stockItems}
             headChefPhone={data.config.headChefPhone}
+            onOpenWaShare={openWaShare}
             onAddItem={(item) => {
-              commitData((prev) => ({ ...prev, stockItems: [item, ...prev.stockItems] }));
+              commitData((prev) => ({
+                ...prev,
+                stockItems: [item, ...prev.stockItems],
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'tambah',
+                    'Stok Dapur',
+                    `Menambah bahan ${item.name} (${item.quantity} ${item.unit}).`
+                  )
+                ),
+              }));
               pushToast('success', 'Bahan Disimpan', `${item.name} berhasil ditambahkan ke stok.`);
+            }}
+            onUpdateItem={(item) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                stockItems: prev.stockItems.map((s) => (s.id === item.id ? item : s)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Stok Dapur',
+                    `Mengedit bahan ${item.name} (${item.quantity} ${item.unit}).`
+                  )
+                ),
+              }));
+              pushToast('success', 'Stok Diupdate', `${item.name} berhasil diperbarui.`);
+            }}
+            onDeleteItem={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              const target = data.stockItems.find((s) => s.id === id);
+              commitData((prev) => ({
+                ...prev,
+                stockItems: prev.stockItems.filter((s) => s.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Stok Dapur',
+                    `Menghapus bahan ${target?.name || id}.`
+                  )
+                ),
+              }));
+              pushToast('info', 'Bahan Dihapus', 'Bahan telah dihapus dari daftar stok.');
             }}
             onAdjustQty={(id, delta) =>
               commitData((prev) => ({
@@ -600,18 +1355,117 @@ function KitchenHelperApp() {
           />
         )}
 
-        {activeTab === 'recipes' && <RecipesView recipes={SEED_RECIPES} />}
+        {activeTab === 'recipes' && (
+          <RecipesView
+            user={user}
+            recipes={data.recipes}
+            stockItems={data.stockItems}
+            onAddRecipe={(recipe) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                recipes: [recipe, ...prev.recipes],
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'tambah',
+                    'Resep & HPP',
+                    `Menambah resep "${recipe.name}".`
+                  )
+                ),
+              }));
+              pushToast('success', 'Resep Ditambahkan', `${recipe.name} siap dipakai di KDS & HPP.`);
+            }}
+            onUpdateRecipe={(recipe) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                recipes: prev.recipes.map((r) => (r.id === recipe.id ? recipe : r)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Resep & HPP',
+                    `Mengedit resep "${recipe.name}".`
+                  )
+                ),
+              }));
+              pushToast('success', 'Resep Diupdate', `${recipe.name} berhasil disimpan.`);
+            }}
+            onDeleteRecipe={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              const target = data.recipes.find((r) => r.id === id);
+              commitData((prev) => ({
+                ...prev,
+                recipes: prev.recipes.filter((r) => r.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Resep & HPP',
+                    `Menghapus resep "${target?.name || id}".`
+                  )
+                ),
+              }));
+              pushToast('info', 'Resep Dihapus', 'Resep telah dihapus dari buku SOP.');
+            }}
+          />
+        )}
 
         {activeTab === 'kds' && (
           <KitchenDisplayView
+            user={user}
             orders={data.orders}
-            recipes={SEED_RECIPES}
+            recipes={data.recipes}
             soundEnabled={soundEnabled}
             onToggleSound={() => setSoundEnabled((v) => !v)}
             onAcceptOrder={handleAcceptOrder}
             onCompleteOrder={handleCompleteOrder}
             onDeliverOrder={handleDeliverOrder}
             onCreateOrder={handleCreateOrder}
+            onUpdateOrder={(order) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                orders: prev.orders.map((o) => (o.id === order.id ? order : o)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Order KDS',
+                    `Mengedit order ${order.orderCode} (${order.tableNumber} · ${order.status}).`
+                  )
+                ),
+              }));
+              pushToast('success', 'Order Diupdate', `Order ${order.orderCode} berhasil diubah.`);
+            }}
+            onDeleteOrder={(orderId) => {
+              if (!canManageKitchen(user.role)) return;
+              const target = data.orders.find((o) => o.id === orderId);
+              commitData((prev) => ({
+                ...prev,
+                orders: prev.orders.filter((o) => o.id !== orderId),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Order KDS',
+                    `Menghapus order ${target?.orderCode || orderId}.`
+                  )
+                ),
+              }));
+              pushToast('info', 'Order Dihapus', 'Kartu order telah dihapus dari KDS.');
+            }}
             todayTotalOrders={todayTotalOrders}
           />
         )}
@@ -622,49 +1476,482 @@ function KitchenHelperApp() {
             stockItems={data.stockItems}
             wastes={data.wastes}
             onAddWaste={(rec) => {
-              commitData((prev) => ({ ...prev, wastes: [rec, ...prev.wastes] }));
-              pushToast('warning', 'Food Waste Dicatat', `${rec.ingredientName} dicatat sebagai buangan.`);
+              commitData((prev) => ({
+                ...prev,
+                wastes: [rec, ...prev.wastes],
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'tambah',
+                    'Food Waste',
+                    `Mencatat waste ${rec.ingredientName} (${rec.quantity} ${rec.unit}).`
+                  )
+                ),
+              }));
+              pushToast(
+                'warning',
+                'Food Waste Dicatat',
+                `${rec.ingredientName} dicatat sebagai buangan.`
+              );
+            }}
+            onUpdateWaste={(rec) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                wastes: prev.wastes.map((w) => (w.id === rec.id ? rec : w)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Food Waste',
+                    `Mengedit log waste ${rec.ingredientName}.`
+                  )
+                ),
+              }));
+              pushToast('success', 'Waste Diupdate', `${rec.ingredientName} berhasil disimpan.`);
+            }}
+            onDeleteWaste={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              const target = data.wastes.find((w) => w.id === id);
+              commitData((prev) => ({
+                ...prev,
+                wastes: prev.wastes.filter((w) => w.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Food Waste',
+                    `Menghapus log waste ${target?.ingredientName || id}.`
+                  )
+                ),
+              }));
+              pushToast('info', 'Log Waste Dihapus', 'Catatan food waste telah dihapus.');
             }}
           />
         )}
 
         {activeTab === 'reports' && (
           <ReportsView
+            user={user}
             orders={data.orders}
             stockItems={data.stockItems}
             wastes={data.wastes}
             attendance={data.attendance}
             expenses={data.expenses}
-            salesHistory={salesHistory}
+            salesHistory={data.salesHistory}
             headChefPhone={data.config.headChefPhone}
+            onOpenWaShare={openWaShare}
             onAddExpense={(rec) => {
-              commitData((prev) => ({ ...prev, expenses: [rec, ...prev.expenses] }));
+              commitData((prev) => ({
+                ...prev,
+                expenses: [rec, ...prev.expenses],
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'tambah',
+                    'Laporan',
+                    `Mencatat pengeluaran "${rec.title}".`
+                  )
+                ),
+              }));
               pushToast('success', 'Pengeluaran Dicatat', `${rec.title} sudah masuk laporan harian.`);
+            }}
+            onUpdateExpense={(rec) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                expenses: prev.expenses.map((e) => (e.id === rec.id ? rec : e)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Laporan',
+                    `Mengedit pengeluaran "${rec.title}".`
+                  )
+                ),
+              }));
+              pushToast('success', 'Pengeluaran Diupdate', `${rec.title} berhasil diperbarui.`);
+            }}
+            onDeleteExpense={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              const target = data.expenses.find((e) => e.id === id);
+              commitData((prev) => ({
+                ...prev,
+                expenses: prev.expenses.filter((e) => e.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Laporan',
+                    `Menghapus pengeluaran "${target?.title || id}".`
+                  )
+                ),
+              }));
+              pushToast('info', 'Pengeluaran Dihapus', 'Catatan pengeluaran telah dihapus.');
+            }}
+            onUpdateHistoryPoint={(point) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                salesHistory: prev.salesHistory.map((p) => (p.date === point.date ? point : p)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Laporan',
+                    `Mengedit rekap harian ${point.label} (${point.date}).`
+                  )
+                ),
+              }));
+              pushToast('success', 'Rekap Diupdate', `Data grafik ${point.label} berhasil diubah.`);
             }}
           />
         )}
 
+        {activeTab === 'team' && (
+          <TeamView
+            user={user}
+            members={data.staffMembers}
+            onAddMember={(member) => {
+              if (!canManageKitchen(user.role)) return;
+              const normalizedPhone = normalizeIndonesianPhone(member.phone);
+              const created: StaffMember = {
+                ...member,
+                id: `mbr-${Date.now()}`,
+                phone: normalizedPhone,
+              };
+              commitData((prev) => ({
+                ...prev,
+                staffMembers: [...prev.staffMembers, created],
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'tambah',
+                    'Tim & Shift',
+                    `Menambah kru ${created.name} (Shift ${created.shift}).`
+                  )
+                ),
+              }));
+              pushToast('success', 'Kru Ditambahkan', `${created.name} masuk jadwal shift.`);
+            }}
+            onUpdateMember={(member) => {
+              if (!canManageKitchen(user.role)) return;
+              const updated: StaffMember = {
+                ...member,
+                phone: normalizeIndonesianPhone(member.phone),
+              };
+              commitData((prev) => ({
+                ...prev,
+                staffMembers: prev.staffMembers.map((m) => (m.id === updated.id ? updated : m)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Tim & Shift',
+                    `Mengedit data kru ${updated.name} (Shift ${updated.shift}).`
+                  )
+                ),
+              }));
+              pushToast('success', 'Data Kru Diupdate', `${updated.name} berhasil disimpan.`);
+            }}
+            onDeleteMember={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              const target = data.staffMembers.find((m) => m.id === id);
+              commitData((prev) => ({
+                ...prev,
+                staffMembers: prev.staffMembers.filter((m) => m.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Tim & Shift',
+                    `Menghapus kru ${target?.name || id}.`
+                  )
+                ),
+              }));
+              pushToast('info', 'Kru Dihapus', 'Anggota tim sudah dihapus.');
+            }}
+            onOpenWa={(phone, msg) => openWaShare(msg, phone, 'Chat Kru via WhatsApp')}
+          />
+        )}
+
+        {activeTab === 'handover' && (
+          <HandoverView
+            user={user}
+            notes={data.handoverNotes}
+            checklists={data.checklists}
+            onAddNote={(note) => {
+              const created: HandoverNote = {
+                ...note,
+                id: `hnd-${Date.now()}`,
+                createdAtMs: Date.now(),
+              };
+              commitData((prev) => ({
+                ...prev,
+                handoverNotes: [created, ...prev.handoverNotes],
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'tambah',
+                    'Serah Terima',
+                    `Menulis catatan handover (${created.priority}).`
+                  )
+                ),
+              }));
+              pushToast('success', 'Catatan Tersimpan', 'Pesan serah terima siap dibaca shift berikutnya.');
+            }}
+            onUpdateNote={(note) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                handoverNotes: prev.handoverNotes.map((n) => (n.id === note.id ? note : n)),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Serah Terima',
+                    `Mengedit catatan handover ${note.shiftName}.`
+                  )
+                ),
+              }));
+              pushToast('success', 'Catatan Diupdate', 'Perubahan berhasil disimpan.');
+            }}
+            onDeleteNote={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                handoverNotes: prev.handoverNotes.filter((n) => n.id !== id),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Serah Terima',
+                    'Menghapus catatan serah terima shift.'
+                  )
+                ),
+              }));
+              pushToast('info', 'Catatan Dihapus', 'Pesan handover telah dihapus.');
+            }}
+            onToggleChecklist={(id) => {
+              const now = new Date();
+              const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
+                now.getMinutes()
+              ).padStart(2, '0')}`;
+              const target = data.checklists.find((c) => c.id === id);
+              commitData((prev) => ({
+                ...prev,
+                checklists: prev.checklists.map((c) =>
+                  c.id === id
+                    ? {
+                        ...c,
+                        checked: !c.checked,
+                        checkedBy: !c.checked ? user.name : undefined,
+                        checkedAt: !c.checked ? hhmm : undefined,
+                      }
+                    : c
+                ),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'ceklis',
+                    target?.phase === 'tutup' ? 'Checklist Tutup' : 'Checklist Buka',
+                    `${target?.checked ? 'Membatalkan' : 'Menyelesaikan'} "${target?.title || id}".`
+                  )
+                ),
+              }));
+            }}
+            onAddChecklist={(phase: ChecklistPhase, title: string) => {
+              if (!canManageKitchen(user.role)) return;
+              const created: ShiftChecklistItem = {
+                id: `chk-${Date.now()}`,
+                phase,
+                title: title.trim(),
+                checked: false,
+              };
+              commitData((prev) => ({
+                ...prev,
+                checklists: [...prev.checklists, created],
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'tambah',
+                    phase === 'buka' ? 'Checklist Buka' : 'Checklist Tutup',
+                    `Menambah poin checklist "${created.title}".`
+                  )
+                ),
+              }));
+            }}
+            onUpdateChecklist={(item) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                checklists: prev.checklists.map((c) => (c.id === item.id ? item : c)),
+              }));
+            }}
+            onDeleteChecklist={(id) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                checklists: prev.checklists.filter((c) => c.id !== id),
+              }));
+            }}
+            onResetChecklists={(phase: ChecklistPhase) => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                checklists: prev.checklists.map((c) =>
+                  c.phase === phase
+                    ? { ...c, checked: false, checkedBy: undefined, checkedAt: undefined }
+                    : c
+                ),
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'reset',
+                    phase === 'buka' ? 'Checklist Buka' : 'Checklist Tutup',
+                    `Mereset semua centang checklist ${phase} dapur.`
+                  )
+                ),
+              }));
+              pushToast('info', 'Checklist Direset', `Semua item ${phase} dapur siap dicentang ulang.`);
+            }}
+            onShareWa={(msg) => openWaShare(msg, data.config.headChefPhone, 'Kirim Serah Terima Shift')}
+          />
+        )}
+
         {activeTab === 'guide' && (
-          <GuideView headChefPhone={data.config.headChefPhone} onNavigate={setActiveTab} />
+          <GuideView
+            headChefPhone={data.config.headChefPhone}
+            onNavigate={navigateToTab}
+            onOpenWaShare={(msg, phone) => openWaShare(msg, phone, 'Kirim Bantuan via WhatsApp')}
+          />
+        )}
+
+        {activeTab === 'settings' && (
+          <SettingsView
+            user={user}
+            config={data.config}
+            rolePins={data.rolePins}
+            waContacts={data.waContacts}
+            activityLogs={data.activityLogs}
+            theme={theme}
+            onChangeTheme={setTheme}
+            simpleMode={simpleMode}
+            soundEnabled={soundEnabled}
+            onChangeRole={handleChangeRole}
+            onUpdateRolePin={handleUpdateRolePin}
+            onUpdateProfileName={handleUpdateProfileName}
+            onUpdateConfig={(next) => {
+              const normalizedPhone =
+                normalizeIndonesianPhone(next.headChefPhone) || next.headChefPhone;
+              commitData((prev) => ({
+                ...prev,
+                config: { ...next, headChefPhone: normalizedPhone },
+                activityLogs: prependActivity(
+                  prev.activityLogs,
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'edit',
+                    'Pengaturan',
+                    `Memperbarui pengaturan dapur (${next.name}).`
+                  )
+                ),
+              }));
+            }}
+            onAddWaContact={handleAddWaContact}
+            onUpdateWaContact={handleUpdateWaContact}
+            onDeleteWaContact={handleDeleteWaContact}
+            onClearActivityLogs={() => {
+              if (!canManageKitchen(user.role)) return;
+              commitData((prev) => ({
+                ...prev,
+                activityLogs: [
+                  makeActivityEntry(
+                    user.name,
+                    user.role,
+                    'hapus',
+                    'Riwayat',
+                    'Membersihkan riwayat aktivitas sebelumnya.'
+                  ),
+                ],
+              }));
+              pushToast('info', 'Riwayat Dibersihkan', 'Log aktivitas lama sudah dihapus.');
+            }}
+            onToggleSimpleMode={() => setSimpleMode((v) => !v)}
+            onToggleSound={() => setSoundEnabled((v) => !v)}
+            onResetDemoData={handleResetDemoData}
+            onLogout={handleLogout}
+          />
         )}
       </main>
+
+      {/* Shared Multi-Contact WhatsApp Share Modal */}
+      <WaShareModal
+        open={waModal.open}
+        title={waModal.title}
+        initialMessage={waModal.message}
+        contacts={data.waContacts}
+        defaultPhone={waModal.defaultPhone}
+        onSaveContact={handleAddWaContact}
+        onSentLog={(recipientName, phone) => {
+          logActivity('wa', 'WhatsApp', `Mengirim pesan WA ke ${recipientName} (+${phone}).`);
+        }}
+        onClose={() => setWaModal((prev) => ({ ...prev, open: false }))}
+      />
 
       {/* Toast Notifications */}
       <div className="fixed bottom-20 lg:bottom-6 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] no-print pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`pointer-events-auto rounded-2xl border p-4 shadow-lg flex items-start gap-3 ${
+            className={`pointer-events-auto rounded-2xl border p-4 shadow-lg backdrop-blur-md flex items-start gap-3 ${
               t.tone === 'warning'
-                ? 'bg-amber-50 border-amber-300 text-amber-950'
+                ? 'bg-[#ffe8dc]/95 dark:bg-[#3d2116]/95 border-[#f9c2a6] dark:border-[#6e3e27] text-[#63250b] dark:text-[#ffe0cf]'
                 : t.tone === 'danger'
-                ? 'bg-red-50 border-red-300 text-red-950'
+                ? 'bg-[#ffe2ea]/95 dark:bg-[#401528]/95 border-[#f9b1c6] dark:border-[#78294c] text-[#6d122c] dark:text-[#ffd6e2]'
                 : t.tone === 'success'
-                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                : 'bg-blue-50 border-blue-300 text-blue-950'
+                ? 'bg-[#ddf8ee]/95 dark:bg-[#0e352b]/95 border-[#ace3ce] dark:border-[#1f5d4d] text-[#0b4a37] dark:text-[#c7f9e7]'
+                : 'bg-[#eee4ff]/95 dark:bg-[#2b1d4a]/95 border-[#cfb5fb] dark:border-[#523987] text-[#3d1c75] dark:text-[#e6dcff]'
             }`}
           >
-            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+            {t.tone === 'success' ? (
+              <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+            )}
             <div className="flex-1 min-w-0">
               <p className="font-bold text-sm">{t.title}</p>
               <p className="text-sm opacity-90 mt-0.5">{t.message}</p>
@@ -673,7 +1960,7 @@ function KitchenHelperApp() {
               type="button"
               aria-label="Tutup notifikasi"
               onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
-              className="p-1 rounded-lg hover:bg-black/5"
+              className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
             >
               <X className="w-4 h-4" />
             </button>

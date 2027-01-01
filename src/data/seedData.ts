@@ -1,13 +1,18 @@
 import type {
+  ActivityLog,
   AttendanceRecord,
   ExpenseRecord,
   FoodWasteRecord,
+  HandoverNote,
   KitchenConfig,
   KitchenOrder,
   PrepTask,
   Recipe,
   SalesHistoryPoint,
+  ShiftChecklistItem,
+  StaffMember,
   StockItem,
+  WaContact,
 } from '../types/kitchen';
 
 import chefAvatarUrl from '../assets/images/chef_avatar_portrait_1798755461424.jpg';
@@ -270,6 +275,14 @@ export const SEED_RECIPES: Recipe[] = [
   },
 ];
 
+export function createSeedRecipes(): Recipe[] {
+  return SEED_RECIPES.map((r) => ({
+    ...r,
+    ingredients: r.ingredients.map((i) => ({ ...i })),
+    steps: r.steps.map((s) => ({ ...s })),
+  }));
+}
+
 export function createSeedOrders(): KitchenOrder[] {
   const now = Date.now();
   return [
@@ -285,7 +298,7 @@ export function createSeedOrders(): KitchenOrder[] {
       notes: 'Sambal dipisah, tidak terlalu pedas',
       status: 'baru',
       totalAmount: 108000,
-      createdAtMs: now - 18 * 60000, // Overdue > 15 menit!
+      createdAtMs: now - 18 * 60000,
       stockDeducted: true,
     },
     {
@@ -578,4 +591,149 @@ export function createSeedHistory(): SalesHistoryPoint[] {
     revenue: b.revenue,
     expense: b.expense,
   }));
+}
+
+export function createSeedStaffMembers(): StaffMember[] {
+  return [
+    {
+      id: 'mbr-owner',
+      name: 'Hendra Wijaya',
+      role: 'owner',
+      phone: '628111222333',
+      shift: 'Pagi',
+      shiftHours: '09:00 - 17:00',
+      workDays: 'Sen - Sab',
+      active: true,
+    },
+    {
+      id: 'mbr-chef',
+      name: 'Chef Rina W.',
+      role: 'head_chef',
+      phone: '6281234567890',
+      shift: 'Pagi',
+      shiftHours: '07:00 - 15:00',
+      workDays: 'Sen - Sab',
+      active: true,
+    },
+    {
+      id: 'mbr-budi',
+      name: 'Budi Santoso',
+      role: 'cook',
+      phone: '6281398765432',
+      shift: 'Pagi',
+      shiftHours: '07:00 - 15:00',
+      workDays: 'Sel - Min',
+      active: true,
+    },
+    {
+      id: 'mbr-sari',
+      name: 'Sari Dewi',
+      role: 'cook',
+      phone: '6285611223344',
+      shift: 'Sore',
+      shiftHours: '15:00 - 23:00',
+      workDays: 'Sen - Sab',
+      active: true,
+    },
+    {
+      id: 'mbr-agus',
+      name: 'Agus Pratama',
+      role: 'helper',
+      phone: '6287755667788',
+      shift: 'Sore',
+      shiftHours: '15:00 - 23:00',
+      workDays: 'Rab - Min',
+      active: true,
+    },
+  ];
+}
+
+export function createSeedWaContacts(): WaContact[] {
+  return [
+    {
+      id: 'wa-head',
+      name: 'Chef Rina W. (Head Chef)',
+      phone: '6281234567890',
+      category: 'Head Chef',
+      note: 'PIC operasional dapur',
+    },
+    {
+      id: 'wa-owner',
+      name: 'Hendra Wijaya (Owner)',
+      phone: '628111222333',
+      category: 'Owner',
+      note: 'Laporan harian & approval belanja',
+    },
+    {
+      id: 'wa-supplier',
+      name: 'Supplier Pasar Pagi',
+      phone: '6281299887766',
+      category: 'Supplier',
+      note: 'Ayam, sayur, cabai & bumbu segar',
+    },
+  ];
+}
+
+export function createSeedChecklists(): ShiftChecklistItem[] {
+  return [
+    { id: 'chk-b1', phase: 'buka', title: 'Cek suhu chiller (<4°C) & freezer (<-18°C)', checked: true, checkedBy: 'Chef Rina W.', checkedAt: '06:50' },
+    { id: 'chk-b2', phase: 'buka', title: 'Cek tabung gas LPG & nyala kompor utama', checked: true, checkedBy: 'Budi Santoso', checkedAt: '07:05' },
+    { id: 'chk-b3', phase: 'buka', title: 'Siapkan air kaldu & marinasi bumbu dasar', checked: false },
+    { id: 'chk-b4', phase: 'buka', title: 'Sortir bahan H-2 expired untuk dipakai duluan', checked: false },
+    { id: 'chk-t1', phase: 'tutup', title: 'Tutup rapat katup gas LPG & matikan exhaust', checked: false },
+    { id: 'chk-t2', phase: 'tutup', title: 'Label & simpan semua sisa bahan ke chiller', checked: false },
+    { id: 'chk-t3', phase: 'tutup', title: 'Catat food waste & bersihkan area prep/wajan', checked: false },
+    { id: 'chk-t4', phase: 'tutup', title: 'Kirim ringkasan laporan cuan & stok ke Owner', checked: false },
+  ];
+}
+
+export function createSeedHandoverNotes(): HandoverNote[] {
+  const today = getTodayStr();
+  const now = Date.now();
+  return [
+    {
+      id: 'hnd-1',
+      date: today,
+      shiftName: 'Shift Pagi 07:00 - 15:00',
+      authorName: 'Chef Rina W.',
+      authorRole: 'head_chef',
+      priority: 'penting',
+      content: 'Kecap Manis Premium kosong! Sementara pakai cadangan botol kecil di rak Dry Store atas. Cabai rawit sisa 0.8kg (exp besok), wajib dipakai duluan.',
+      createdAtMs: now - 40 * 60000,
+    },
+    {
+      id: 'hnd-2',
+      date: today,
+      shiftName: 'Shift Pagi 07:00 - 15:00',
+      authorName: 'Budi Santoso',
+      authorRole: 'cook',
+      priority: 'biasa',
+      content: 'Kaldu soto sudah direbus 1 panci besar, tinggal re-heat untuk shift sore.',
+      createdAtMs: now - 15 * 60000,
+    },
+  ];
+}
+
+export function createSeedActivityLogs(): ActivityLog[] {
+  const now = Date.now();
+  return [
+    {
+      id: 'log-1',
+      timestampMs: now - 10 * 60000,
+      actorName: 'Chef Rina W.',
+      actorRole: 'head_chef',
+      action: 'tambah',
+      module: 'Serah Terima',
+      detail: 'Menulis catatan penting soal stok kecap manis & cabai rawit.',
+    },
+    {
+      id: 'log-2',
+      timestampMs: now - 25 * 60000,
+      actorName: 'Budi Santoso',
+      actorRole: 'cook',
+      action: 'ceklis',
+      module: 'Checklist Buka',
+      detail: 'Menyelesaikan cek tabung gas LPG & kompor utama.',
+    },
+  ];
 }

@@ -140,6 +140,83 @@ export interface KitchenConfig {
   shiftEnd: string; // HH:MM
 }
 
+export type ShiftLabel = 'Pagi' | 'Sore' | 'Malam' | 'Libur';
+
+export interface StaffMember {
+  id: string;
+  name: string;
+  role: UserRole;
+  phone: string;
+  shift: ShiftLabel;
+  shiftHours: string;
+  workDays: string;
+  active: boolean;
+}
+
+export type WaContactCategory = 'Head Chef' | 'Owner' | 'Supplier' | 'Kasir' | 'Tim' | 'Lainnya';
+
+export interface WaContact {
+  id: string;
+  name: string;
+  phone: string; // normalized 628...
+  category: WaContactCategory;
+  note?: string;
+}
+
+export type ChecklistPhase = 'buka' | 'tutup';
+
+export interface ShiftChecklistItem {
+  id: string;
+  phase: ChecklistPhase;
+  title: string;
+  checked: boolean;
+  checkedBy?: string;
+  checkedAt?: string;
+}
+
+export type HandoverPriority = 'biasa' | 'penting' | 'darurat';
+
+export interface HandoverNote {
+  id: string;
+  date: string; // YYYY-MM-DD
+  shiftName: string;
+  authorName: string;
+  authorRole: UserRole;
+  priority: HandoverPriority;
+  content: string;
+  createdAtMs: number;
+}
+
+export type ActivityAction =
+  | 'tambah'
+  | 'edit'
+  | 'hapus'
+  | 'login'
+  | 'ganti_peran'
+  | 'ubah_pin'
+  | 'wa'
+  | 'reset'
+  | 'ceklis';
+
+export interface ActivityLog {
+  id: string;
+  timestampMs: number;
+  actorName: string;
+  actorRole: UserRole;
+  action: ActivityAction;
+  module: string;
+  detail: string;
+}
+
+export interface RolePinRecord {
+  salt: string;
+  hash: string;
+  isCustom?: boolean;
+  updatedAt?: string;
+}
+
+export type RolePinMap = Record<UserRole, RolePinRecord>;
+
 export type ActiveTab =
   | 'dashboard'
   | 'kds'
@@ -149,7 +226,10 @@ export type ActiveTab =
   | 'attendance'
   | 'waste'
   | 'reports'
-  | 'guide';
+  | 'team'
+  | 'handover'
+  | 'guide'
+  | 'settings';
 
 export interface KitchenAlertToast {
   id: string;

@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Copy,
   Download,
   MessageCircle,
+  Pencil,
   Plus,
   Printer,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -14,6 +16,7 @@ import type {
   FoodWasteRecord,
   KitchenOrder,
   SalesHistoryPoint,
+  StaffProfile,
   StockItem,
 } from '../types/kitchen';
 import {
@@ -22,9 +25,12 @@ import {
   formatRupiah,
   getStockStatus,
 } from '../utils/kitchenLogic';
+import { canManageKitchen } from '../utils/pinAuth';
 import { getTodayStr } from '../data/seedData';
+import { copyTextSafe } from '../utils/clipboard';
 
 interface ReportsViewProps {
+  user: StaffProfile;
   orders: KitchenOrder[];
   stockItems: StockItem[];
   wastes: FoodWasteRecord[];
@@ -33,9 +39,14 @@ interface ReportsViewProps {
   salesHistory: SalesHistoryPoint[];
   headChefPhone: string;
   onAddExpense: (rec: ExpenseRecord) => void;
+  onUpdateExpense: (rec: ExpenseRecord) => void;
+  onDeleteExpense: (id: string) => void;
+  onUpdateHistoryPoint: (point: SalesHistoryPoint) => void;
+  onOpenWaShare: (message: string, defaultPhone?: string, title?: string) => void;
 }
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
+  user,
   orders,
   stockItems,
   wastes,
@@ -44,16 +55,42 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   salesHistory,
   headChefPhone,
   onAddExpense,
+  onUpdateExpense,
+  onDeleteExpense,
+  onUpdateHistoryPoint,
+  onOpenWaShare,
 }) => {
   const today = getTodayStr();
   const [recapPeriod, setRecapPeriod] = useState<'mingguan' | 'bulanan'>('mingguan');
-  const [showAddExpense, setShowAddExpense] = useState(false);
+  const [showExpenseEditor, setShowExpenseEditor] = useState(false);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const [confirmDeleteExpenseId, setConfirmDeleteExpenseId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const [expTitle, setExpTitle] = useState('');
   const [expCategory, setExpCategory] = useState<ExpenseCategory>('Bahan Baku');
   const [expAmount, setExpAmount] = useState('150000');
   const [expNote, setExpNote] = useState('');
+  const [expDate, setExpDate] = useState(today);
+
+  const [editingPoint, setEditingPoint] = useState<SalesHistoryPoint | null>(null);
+  const [ptOrders, setPtOrders] = useState('0');
+  const [ptRevenue, setPtRevenue] = useState('0');
+  const [ptExpense, setPtExpense] = useState('0');
+
+  const canManage = canManageKitchen(user.role);
+
+  useEffect(() => {
+    if (!showExpenseEditor && !editingPoint) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowExpenseEditor(false);
+        setEditingPoint(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showExpenseEditor, editingPoint]);
 
   const daily = useMemo(
     () => calculateDailySummary(orders, expenses, wastes, today),
@@ -78,7 +115,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const weeklyRevenue = chartData.reduce((acc, p) => acc + p.revenue, 0);
   const weeklyExpense = chartData.reduce((acc, p) => acc + p.expense, 0);
 
-  // Monthly projection / aggregate from weekly baseline
   const displayOrders = recapPeriod === 'mingguan' ? weeklyOrders : Math.round(weeklyOrders * 4.2);
   const displayRevenue = recapPeriod === 'mingguan' ? weeklyRevenue : Math.round(weeklyRevenue * 4.2);
   const displayExpense = recapPeriod === 'mingguan' ? weeklyExpense : Math.round(weeklyExpense * 4.2);
@@ -88,7 +124,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return st === 'habis' || st === 'menipis';
   }).length;
 
-  // Most wasted ingredient ranking
   const topWasted = useMemo(() => {
     const map = new Map<string, number>();
     for (const w of wastes) {
@@ -97,7 +132,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
   }, [wastes]);
 
-  // Punctual staff ranking
   const topStaff = useMemo(() => {
     const map = new Map<string, { hadir: number; total: number }>();
     for (const a of attendance) {
@@ -112,24 +146,65 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const maxOrdersBar = Math.max(1, ...chartData.map((d) => d.ordersCount));
 
-  const reportShareText = `*LAPORAN DAPUR (${today})*\n\n• Total Order Hari Ini: ${daily.totalOrders}\n• Penjualan Hari Ini: ${formatRupiah(daily.totalRevenue)}\n• Pengeluaran Hari Ini: ${formatRupiah(daily.totalExpense)}\n• Food Waste Hari Ini: ${formatRupiah(daily.totalWasteLoss)}\n• Stok Menipis/Habis: ${lowStockCount} bahan\n\n*Rekap ${recapPeriod === 'mingguan' ? 'Mingguan' : 'Bulanan'}*\n• Total Order: ${displayOrders}\n• Total Penjualan: ${formatRupiah(displayRevenue)}\n• Total Pengeluaran: ${formatRupiah(displayExpense)}`;
+  const reportShareText = `*LAPORAN DAPUR (${today})*\n\n• Total Order Hari Ini: ${daily.totalOrders}\n• Omzet Hari Ini: ${formatRupiah(daily.totalRevenue)}\n• Pengeluaran Hari Ini: ${formatRupiah(daily.totalExpense)}\n• Food Waste Hari Ini: ${formatRupiah(daily.totalWasteLoss)}\n• Stok Sekarat/Habis: ${lowStockCount} bahan\n\n*Rekap ${recapPeriod === 'mingguan' ? 'Mingguan' : 'Bulanan'}*\n• Total Order: ${displayOrders}\n• Total Omzet: ${formatRupiah(displayRevenue)}\n• Total Pengeluaran: ${formatRupiah(displayExpense)}`;
 
-  const waHref = `https://wa.me/${headChefPhone.replace(/\D/g, '')}?text=${encodeURIComponent(reportShareText)}`;
+  const openAddExpense = () => {
+    setEditingExpenseId(null);
+    setExpTitle('');
+    setExpCategory('Bahan Baku');
+    setExpAmount('150000');
+    setExpNote('');
+    setExpDate(today);
+    setShowExpenseEditor(true);
+  };
+
+  const openEditExpense = (exp: ExpenseRecord) => {
+    setEditingExpenseId(exp.id);
+    setExpTitle(exp.title);
+    setExpCategory(exp.category);
+    setExpAmount(String(exp.amount));
+    setExpNote(exp.note || '');
+    setExpDate(exp.date);
+    setShowExpenseEditor(true);
+  };
 
   const handleExpenseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!expTitle.trim()) return;
-    onAddExpense({
-      id: `exp-${Date.now()}`,
+    const payload: ExpenseRecord = {
+      id: editingExpenseId || `exp-${Date.now()}`,
       title: expTitle.trim(),
       category: expCategory,
       amount: Math.max(0, parseInt(expAmount, 10) || 0),
-      date: today,
+      date: expDate || today,
       note: expNote.trim() || undefined,
+    };
+    if (editingExpenseId) {
+      onUpdateExpense(payload);
+    } else {
+      onAddExpense(payload);
+    }
+    setShowExpenseEditor(false);
+  };
+
+  const openEditHistoryPoint = (point: SalesHistoryPoint) => {
+    if (point.date === today) return;
+    setEditingPoint(point);
+    setPtOrders(String(point.ordersCount));
+    setPtRevenue(String(point.revenue));
+    setPtExpense(String(point.expense));
+  };
+
+  const handleSaveHistoryPoint = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPoint) return;
+    onUpdateHistoryPoint({
+      ...editingPoint,
+      ordersCount: Math.max(0, parseInt(ptOrders, 10) || 0),
+      revenue: Math.max(0, parseInt(ptRevenue, 10) || 0),
+      expense: Math.max(0, parseInt(ptExpense, 10) || 0),
     });
-    setExpTitle('');
-    setExpNote('');
-    setShowAddExpense(false);
+    setEditingPoint(null);
   };
 
   const handleExportCsv = () => {
@@ -144,16 +219,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-extrabold text-slate-900">Laporan Owner & Keuangan</h1>
-          <p className="text-base text-slate-600 mt-1">
-            Ringkasan order harian, pengeluaran dapur, dan rekap penjualan mingguan / bulanan
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff] tracking-tight">
+            Laporan Cuan & Owner
+          </h1>
+          <p className="text-base text-[#5e527a] dark:text-[#b9afd4] mt-1">
+            Pantau omzet harian, pengeluaran dapur, dan rekap mingguan / bulanan
           </p>
         </div>
         <div className="flex flex-wrap gap-2 no-print">
           <button
             type="button"
-            onClick={() => setShowAddExpense(true)}
-            className="min-h-[48px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-sm inline-flex items-center gap-2"
+            onClick={openAddExpense}
+            className="min-h-[46px] px-4 rounded-2xl bg-gradient-to-r from-[#059669] to-[#10b981] hover:brightness-105 text-white font-bold text-sm inline-flex items-center gap-2 shadow-md shadow-[#10b981]/20"
           >
             <Plus className="w-4 h-4" />
             Catat Pengeluaran
@@ -161,7 +238,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <button
             type="button"
             onClick={handleExportCsv}
-            className="min-h-[48px] px-4 rounded-xl bg-white border border-slate-300 font-bold text-sm text-slate-800 inline-flex items-center gap-2"
+            className="min-h-[46px] px-4 rounded-2xl bg-white/90 dark:bg-[#221b38] border border-[#e3dbf5] dark:border-[#342a54] font-bold text-sm text-[#1f1735] dark:text-[#f5f2ff] inline-flex items-center gap-2"
           >
             <Download className="w-4 h-4" />
             Excel
@@ -169,7 +246,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <button
             type="button"
             onClick={() => window.print()}
-            className="min-h-[48px] px-4 rounded-xl bg-white border border-slate-300 font-bold text-sm text-slate-800 inline-flex items-center gap-2"
+            className="min-h-[46px] px-4 rounded-2xl bg-white/90 dark:bg-[#221b38] border border-[#e3dbf5] dark:border-[#342a54] font-bold text-sm text-[#1f1735] dark:text-[#f5f2ff] inline-flex items-center gap-2"
           >
             <Printer className="w-4 h-4" />
             PDF
@@ -179,50 +256,74 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
       {/* Daily Headline KPI Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white rounded-3xl border border-slate-200 p-5">
-          <p className="text-sm font-semibold text-slate-600">Total Order Hari Ini</p>
-          <p className="mt-1 text-4xl font-extrabold text-slate-900 tabular-nums">
+        <div className="rounded-3xl bg-gradient-to-br from-[#eee4ff] to-[#dcc8ff] dark:from-[#2b1d4a] dark:to-[#392663] border border-[#d6c2fc] dark:border-[#4b3582] p-5">
+          <p className="text-xs font-bold uppercase tracking-wide text-[#6d28d9] dark:text-[#ddd6fe]">
+            Order Hari Ini
+          </p>
+          <p className="mt-1 font-display text-4xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff] tabular-nums">
             {daily.totalOrders}
           </p>
-          <p className="mt-1 text-sm text-emerald-700 font-semibold">Otomatis dari KDS</p>
+          <p className="mt-1 text-xs font-semibold text-[#5b21b6] dark:text-[#c4b5fd]">
+            Auto sinkron dari KDS
+          </p>
         </div>
-        <div className="bg-white rounded-3xl border border-slate-200 p-5">
-          <p className="text-sm font-semibold text-slate-600">Penjualan Hari Ini</p>
-          <p className="mt-1 text-3xl font-extrabold text-emerald-700 font-mono tabular-nums">
+        <div className="rounded-3xl bg-gradient-to-br from-[#ddf8ee] to-[#c4f0df] dark:from-[#0e352b] dark:to-[#134639] border border-[#a9e8cf] dark:border-[#1f6b56] p-5">
+          <p className="text-xs font-bold uppercase tracking-wide text-[#065f46] dark:text-[#a7f3d0]">
+            Omzet Hari Ini
+          </p>
+          <p className="mt-1 font-display text-3xl font-extrabold text-[#047857] dark:text-[#6ee7b7] font-mono tabular-nums">
             {formatRupiah(daily.totalRevenue)}
           </p>
-          <p className="mt-1 text-sm text-slate-500">Omzet kotor masuk</p>
+          <p className="mt-1 text-xs font-semibold text-[#065f46]/80 dark:text-[#a7f3d0]/80">
+            Cuan kotor masuk
+          </p>
         </div>
-        <div className="bg-white rounded-3xl border border-slate-200 p-5">
-          <p className="text-sm font-semibold text-slate-600">Pengeluaran Hari Ini</p>
-          <p className="mt-1 text-3xl font-extrabold text-amber-700 font-mono tabular-nums">
+        <div className="rounded-3xl bg-gradient-to-br from-[#ffe8dc] to-[#ffd4be] dark:from-[#3d2116] dark:to-[#4d2a1b] border border-[#f9c6aa] dark:border-[#703d27] p-5">
+          <p className="text-xs font-bold uppercase tracking-wide text-[#9a3412] dark:text-[#fed7aa]">
+            Pengeluaran
+          </p>
+          <p className="mt-1 font-display text-3xl font-extrabold text-[#c2410c] dark:text-[#fdba74] font-mono tabular-nums">
             {formatRupiah(daily.totalExpense)}
           </p>
-          <p className="mt-1 text-sm text-slate-500">Belanja bahan & gas</p>
+          <p className="mt-1 text-xs font-semibold text-[#9a3412]/80 dark:text-[#fed7aa]/80">
+            Belanja bahan & gas
+          </p>
         </div>
-        <div className="bg-white rounded-3xl border border-slate-200 p-5">
-          <p className="text-sm font-semibold text-slate-600">Food Waste Hari Ini</p>
-          <p className="mt-1 text-3xl font-extrabold text-red-700 font-mono tabular-nums">
+        <div className="rounded-3xl bg-gradient-to-br from-[#ffe2ea] to-[#ffc8d8] dark:from-[#401528] dark:to-[#521b33] border border-[#f9b6cb] dark:border-[#732f4f] p-5">
+          <p className="text-xs font-bold uppercase tracking-wide text-[#9f1239] dark:text-[#fecdd8]">
+            Food Waste
+          </p>
+          <p className="mt-1 font-display text-3xl font-extrabold text-[#be123c] dark:text-[#fda4af] font-mono tabular-nums">
             {formatRupiah(daily.totalWasteLoss)}
           </p>
-          <p className="mt-1 text-sm text-slate-500">Stok menipis: {lowStockCount} bahan</p>
+          <p className="mt-1 text-xs font-semibold text-[#9f1239]/80 dark:text-[#fecdd8]/80">
+            Stok sekarat: {lowStockCount} bahan
+          </p>
         </div>
       </section>
 
       {/* Weekly / Monthly Recap & Order Bar Chart */}
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        <div className="xl:col-span-7 bg-white rounded-3xl border border-slate-200 p-6 space-y-5">
+        <div className="xl:col-span-7 y2k-card p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-bold text-slate-900">Grafik Order per Hari</h2>
-              <p className="text-sm text-slate-500">7 hari terakhir (sinkron real-time hari ini)</p>
+              <h2 className="font-display text-xl font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+                Grafik Order Harian
+              </h2>
+              <p className="text-sm text-[#6b5f87] dark:text-[#9f93be]">
+                {canManage
+                  ? 'Tap batang hari sebelumnya buat edit riwayat order/omzet'
+                  : '7 hari terakhir (live update hari ini)'}
+              </p>
             </div>
-            <div className="flex gap-1 bg-slate-100 p-1 rounded-xl">
+            <div className="flex gap-1 bg-[#f2ecff] dark:bg-[#221b38] p-1 rounded-2xl border border-[#e3dbf5] dark:border-[#342a54]">
               <button
                 type="button"
                 onClick={() => setRecapPeriod('mingguan')}
-                className={`min-h-[38px] px-3.5 rounded-lg text-sm font-bold ${
-                  recapPeriod === 'mingguan' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                className={`min-h-[38px] px-3.5 rounded-xl text-sm font-bold transition ${
+                  recapPeriod === 'mingguan'
+                    ? 'bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] text-white shadow-sm'
+                    : 'text-[#5e527a] dark:text-[#b9afd4]'
                 }`}
               >
                 Mingguan
@@ -230,8 +331,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setRecapPeriod('bulanan')}
-                className={`min-h-[38px] px-3.5 rounded-lg text-sm font-bold ${
-                  recapPeriod === 'bulanan' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                className={`min-h-[38px] px-3.5 rounded-xl text-sm font-bold transition ${
+                  recapPeriod === 'bulanan'
+                    ? 'bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] text-white shadow-sm'
+                    : 'text-[#5e527a] dark:text-[#b9afd4]'
                 }`}
               >
                 Bulanan
@@ -239,49 +342,65 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-2 items-end h-48 pt-6">
+          <div className="grid grid-cols-7 gap-2 items-end h-52 pt-6">
             {chartData.map((point) => {
-              const heightPct = Math.max(8, Math.round((point.ordersCount / maxOrdersBar) * 100));
+              const heightPct = Math.max(10, Math.round((point.ordersCount / maxOrdersBar) * 100));
               const isToday = point.date === today;
+              const editable = canManage && !isToday;
               return (
-                <div key={point.date} className="flex flex-col items-center h-full justify-end gap-2">
-                  <span className="text-xs font-mono font-bold text-slate-700 tabular-nums">
+                <button
+                  key={point.date}
+                  type="button"
+                  disabled={!editable}
+                  onClick={() => openEditHistoryPoint(point)}
+                  title={
+                    editable
+                      ? `Edit rekap ${point.label} (${point.date})`
+                      : 'Hari ini otomatis sinkron dari KDS'
+                  }
+                  className={`flex flex-col items-center h-full justify-end gap-2 ${
+                    editable ? 'cursor-pointer group' : 'cursor-default'
+                  }`}
+                >
+                  <span className="text-xs font-mono font-bold text-[#473b66] dark:text-[#c9bfe2] tabular-nums">
                     {point.ordersCount}
                   </span>
                   <div className="w-full flex items-end justify-center flex-1">
                     <div
-                      className={`w-full max-w-[44px] rounded-t-xl transition-all ${
-                        isToday ? 'bg-emerald-600' : 'bg-blue-600'
+                      className={`w-full max-w-[44px] rounded-t-2xl transition-all ${
+                        isToday
+                          ? 'bg-gradient-to-t from-[#059669] to-[#34d399]'
+                          : 'bg-gradient-to-t from-[#5b2eff] to-[#a78bfa] group-hover:brightness-110'
                       }`}
                       style={{ height: `${heightPct}%` }}
                     />
                   </div>
-                  <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+                  <span className="text-xs font-semibold text-[#5e527a] dark:text-[#b9afd4] whitespace-nowrap">
                     {point.label}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
 
-          <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="pt-4 border-t border-[#f2ecff] dark:border-[#2a2146] grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-[#6b5f87] dark:text-[#9f93be]">
                 Total Order ({recapPeriod === 'mingguan' ? '7 hari' : 'Estimasi 30 hari'})
               </p>
-              <p className="text-2xl font-extrabold text-slate-900 tabular-nums">
+              <p className="font-display text-2xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff] tabular-nums">
                 {displayOrders} order
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">Total Penjualan</p>
-              <p className="text-2xl font-extrabold text-emerald-700 font-mono tabular-nums">
+              <p className="text-xs text-[#6b5f87] dark:text-[#9f93be]">Total Omzet</p>
+              <p className="font-display text-2xl font-extrabold text-[#059669] dark:text-[#6ee7b7] font-mono tabular-nums">
                 {formatRupiah(displayRevenue)}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-500">Total Pengeluaran</p>
-              <p className="text-2xl font-extrabold text-amber-700 font-mono tabular-nums">
+              <p className="text-xs text-[#6b5f87] dark:text-[#9f93be]">Total Pengeluaran</p>
+              <p className="font-display text-2xl font-extrabold text-[#c2410c] dark:text-[#fdba74] font-mono tabular-nums">
                 {formatRupiah(displayExpense)}
               </p>
             </div>
@@ -290,39 +409,50 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
         {/* Share + Rankings */}
         <div className="xl:col-span-5 space-y-5">
-          <div className="bg-white rounded-3xl border border-slate-200 p-6 space-y-4">
-            <h2 className="text-xl font-bold text-slate-900">Bagikan Laporan ke Owner</h2>
+          <div className="y2k-card p-6 space-y-4">
+            <h2 className="font-display text-xl font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+              Spill Laporan ke Owner
+            </h2>
             <div className="flex flex-col sm:flex-row gap-3">
-              <a
-                href={waHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex-1 min-h-[50px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-base inline-flex items-center justify-center gap-2"
-              >
-                <MessageCircle className="w-5 h-5" />
-                BAGIKAN KE WA
-              </a>
               <button
                 type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(reportShareText);
-                  setCopied(true);
+                onClick={() =>
+                  onOpenWaShare(reportShareText, headChefPhone, 'Kirim Laporan Dapur ke WhatsApp')
+                }
+                className="flex-1 min-h-[50px] rounded-2xl bg-gradient-to-r from-[#059669] to-[#10b981] hover:brightness-105 text-white font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2"
+              >
+                <MessageCircle className="w-5 h-5" />
+                Kirim ke WA
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await copyTextSafe(reportShareText);
+                  if (ok) {
+                    setCopied(true);
+                    window.setTimeout(() => setCopied(false), 2500);
+                  }
                 }}
-                className="flex-1 min-h-[50px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base inline-flex items-center justify-center gap-2"
+                className="flex-1 min-h-[50px] rounded-2xl bg-[#1f1735] dark:bg-[#f5f2ff] hover:opacity-90 text-white dark:text-[#1f1735] font-bold text-sm sm:text-base inline-flex items-center justify-center gap-2"
               >
                 <Copy className="w-5 h-5" />
-                {copied ? 'Tersalin!' : 'COPY LAPORAN'}
+                {copied ? 'Udah Ke-copy!' : 'Copy Laporan'}
               </button>
             </div>
           </div>
 
-          <div className="bg-white rounded-3xl border border-slate-200 p-6">
-            <h3 className="text-lg font-bold text-slate-900">Bahan Paling Boros (Waste)</h3>
-            <ul className="mt-3 divide-y divide-slate-100">
+          <div className="y2k-card p-6">
+            <h3 className="font-display text-lg font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+              Top Bahan Paling Kebuang
+            </h3>
+            <ul className="mt-3 divide-y divide-[#f2ecff] dark:divide-[#261f40]">
               {topWasted.map(([name, loss]) => (
-                <li key={name} className="py-2.5 flex items-center justify-between text-base">
-                  <span className="font-semibold text-slate-800">{name}</span>
-                  <span className="font-mono font-bold text-red-700 tabular-nums">
+                <li
+                  key={name}
+                  className="py-2.5 flex items-center justify-between text-sm sm:text-base"
+                >
+                  <span className="font-semibold text-[#1f1735] dark:text-[#f5f2ff]">{name}</span>
+                  <span className="font-mono font-bold text-[#be123c] dark:text-[#fda4af] tabular-nums">
                     {formatRupiah(loss)}
                   </span>
                 </li>
@@ -330,13 +460,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </ul>
           </div>
 
-          <div className="bg-white rounded-3xl border border-slate-200 p-6">
-            <h3 className="text-lg font-bold text-slate-900">Staff Paling Rajin (Tepat Waktu)</h3>
-            <ul className="mt-3 divide-y divide-slate-100">
+          <div className="y2k-card p-6">
+            <h3 className="font-display text-lg font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+              MVP Kru Paling On-Time
+            </h3>
+            <ul className="mt-3 divide-y divide-[#f2ecff] dark:divide-[#261f40]">
               {topStaff.map(([name, stat]) => (
-                <li key={name} className="py-2.5 flex items-center justify-between text-base">
-                  <span className="font-semibold text-slate-800">{name}</span>
-                  <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                <li
+                  key={name}
+                  className="py-2.5 flex items-center justify-between text-sm sm:text-base"
+                >
+                  <span className="font-semibold text-[#1f1735] dark:text-[#f5f2ff]">{name}</span>
+                  <span className="font-mono font-bold text-[#059669] dark:text-[#6ee7b7] tabular-nums">
                     {stat.hadir}/{stat.total} hadir
                   </span>
                 </li>
@@ -347,56 +482,137 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       </section>
 
       {/* Expense Ledger */}
-      <section className="bg-white rounded-3xl border border-slate-200 overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-xl font-bold text-slate-900">Catatan Pengeluaran Harian</h2>
+      <section className="y2k-card overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#ebe4fa] dark:border-[#2e254c] flex items-center justify-between">
+          <h2 className="font-display text-xl font-bold text-[#1f1735] dark:text-[#f5f2ff]">
+            Log Pengeluaran Harian
+          </h2>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[580px]">
+          <table className="w-full text-left border-collapse min-w-[620px]">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-sm text-slate-600">
+              <tr className="border-b border-[#e5def5] dark:border-[#2e254c] bg-gradient-to-r from-[#eee4ff]/70 to-[#def0ff]/70 dark:from-[#2b1d4a]/60 dark:to-[#162b47]/60 text-xs uppercase tracking-wide text-[#473b66] dark:text-[#c9bfe2]">
                 <th className="py-3 px-5 font-bold">Tanggal</th>
                 <th className="py-3 px-4 font-bold">Keperluan</th>
                 <th className="py-3 px-4 font-bold">Kategori</th>
-                <th className="py-3 px-5 font-bold text-right">Nominal</th>
+                <th className="py-3 px-4 font-bold text-right">Nominal</th>
+                {canManage && <th className="py-3 px-5 font-bold text-right no-print">Aksi</th>}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-base">
-              {expenses.map((exp) => (
-                <tr key={exp.id}>
-                  <td className="py-3.5 px-5 tabular-nums text-slate-700">{exp.date}</td>
-                  <td className="py-3.5 px-4">
-                    <p className="font-bold text-slate-900">{exp.title}</p>
-                    {exp.note && <p className="text-xs text-slate-500">{exp.note}</p>}
-                  </td>
-                  <td className="py-3.5 px-4 text-slate-700">{exp.category}</td>
-                  <td className="py-3.5 px-5 text-right font-mono font-bold text-amber-800 tabular-nums">
-                    {formatRupiah(exp.amount)}
+            <tbody className="divide-y divide-[#f2ecff] dark:divide-[#261f40] text-sm sm:text-base">
+              {expenses.map((exp) => {
+                const isConfirming = confirmDeleteExpenseId === exp.id;
+                return (
+                  <tr
+                    key={exp.id}
+                    className="hover:bg-[#f7f4ff] dark:hover:bg-[#201936] transition"
+                  >
+                    <td className="py-3.5 px-5 tabular-nums text-[#5e527a] dark:text-[#b9afd4]">
+                      {exp.date}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <p className="font-bold text-[#1f1735] dark:text-[#f5f2ff]">{exp.title}</p>
+                      {exp.note && (
+                        <p className="text-xs text-[#6b5f87] dark:text-[#9f93be]">{exp.note}</p>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 text-[#473b66] dark:text-[#c9bfe2]">
+                      {exp.category}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono font-bold text-[#c2410c] dark:text-[#fdba74] tabular-nums">
+                      {formatRupiah(exp.amount)}
+                    </td>
+                    {canManage && (
+                      <td className="py-3.5 px-5 text-right no-print">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            aria-label={`Edit pengeluaran ${exp.title}`}
+                            onClick={() => openEditExpense(exp)}
+                            className="w-9 h-9 rounded-xl bg-[#eee4ff] dark:bg-[#2b1d4a] text-[#5b2eff] dark:text-[#c4b5fd] flex items-center justify-center"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          {isConfirming ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteExpense(exp.id);
+                                  setConfirmDeleteExpenseId(null);
+                                }}
+                                className="min-h-[36px] px-2.5 rounded-xl bg-[#be123c] text-white text-xs font-bold"
+                              >
+                                Hapus!
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteExpenseId(null)}
+                                className="min-h-[36px] px-2 rounded-xl border border-[#dfd7f2] dark:border-[#342a54] text-xs font-bold text-[#5e527a] dark:text-[#b9afd4]"
+                              >
+                                Batal
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Hapus pengeluaran ${exp.title}`}
+                              onClick={() => setConfirmDeleteExpenseId(exp.id)}
+                              className="w-9 h-9 rounded-xl bg-[#ffe2ea] dark:bg-[#401528] text-[#be123c] dark:text-[#fda4af] flex items-center justify-center"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+              {expenses.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={canManage ? 5 : 4}
+                    className="py-8 text-center text-[#6b5f87] dark:text-[#9f93be]"
+                  >
+                    Belum ada catatan pengeluaran.
                   </td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </div>
       </section>
 
-      {showAddExpense && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-xl">
+      {showExpenseEditor && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowExpenseEditor(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#18112b]/55 backdrop-blur-sm p-4"
+        >
+          <div className="w-full max-w-md bg-white dark:bg-[#1a142d] rounded-3xl border border-[#e3dbf5] dark:border-[#342a54] p-6 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h2 className="text-2xl font-extrabold text-slate-900">Catat Pengeluaran</h2>
+              <h2 className="font-display text-2xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff]">
+                {editingExpenseId ? 'Edit Pengeluaran' : 'Catat Pengeluaran'}
+              </h2>
               <button
                 type="button"
                 aria-label="Tutup"
-                onClick={() => setShowAddExpense(false)}
-                className="min-h-[44px] min-w-[44px] rounded-xl hover:bg-slate-100 flex items-center justify-center"
+                onClick={() => setShowExpenseEditor(false)}
+                className="min-h-[44px] min-w-[44px] rounded-xl hover:bg-[#f3eeff] dark:hover:bg-[#2a2146] text-[#473b66] dark:text-[#c9bfe2] flex items-center justify-center"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <form onSubmit={handleExpenseSubmit} className="mt-4 space-y-4">
               <div>
-                <label htmlFor="ex-title" className="block text-sm font-bold text-slate-700 mb-1">
+                <label
+                  htmlFor="ex-title"
+                  className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                >
                   Nama Pengeluaran
                 </label>
                 <input
@@ -405,19 +621,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   value={expTitle}
                   onChange={(e) => setExpTitle(e.target.value)}
                   placeholder="Contoh: Beli Minyak Goreng 10L"
-                  className="w-full min-h-[48px] rounded-xl border border-slate-300 px-3.5 text-base"
+                  className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="ex-cat" className="block text-sm font-bold text-slate-700 mb-1">
+                  <label
+                    htmlFor="ex-cat"
+                    className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                  >
                     Kategori
                   </label>
                   <select
                     id="ex-cat"
                     value={expCategory}
                     onChange={(e) => setExpCategory(e.target.value as ExpenseCategory)}
-                    className="w-full min-h-[48px] rounded-xl border border-slate-300 px-3 text-base bg-white"
+                    className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] px-3 text-base bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff]"
                   >
                     <option value="Bahan Baku">Bahan Baku</option>
                     <option value="Gas & Listrik">Gas & Listrik</option>
@@ -426,7 +645,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="ex-amt" className="block text-sm font-bold text-slate-700 mb-1">
+                  <label
+                    htmlFor="ex-amt"
+                    className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                  >
                     Nominal (Rp)
                   </label>
                   <input
@@ -435,33 +657,146 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     min="0"
                     value={expAmount}
                     onChange={(e) => setExpAmount(e.target.value)}
-                    className="w-full min-h-[48px] rounded-xl border border-slate-300 px-3.5 text-base"
+                    className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base"
                   />
                 </div>
               </div>
-              <div>
-                <label htmlFor="ex-note" className="block text-sm font-bold text-slate-700 mb-1">
-                  Catatan (Opsional)
-                </label>
-                <input
-                  id="ex-note"
-                  value={expNote}
-                  onChange={(e) => setExpNote(e.target.value)}
-                  placeholder="Contoh: Nota kasir #12"
-                  className="w-full min-h-[48px] rounded-xl border border-slate-300 px-3.5 text-base"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="ex-date"
+                    className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                  >
+                    Tanggal
+                  </label>
+                  <input
+                    id="ex-date"
+                    type="date"
+                    value={expDate}
+                    onChange={(e) => setExpDate(e.target.value)}
+                    className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="ex-note"
+                    className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                  >
+                    Catatan
+                  </label>
+                  <input
+                    id="ex-note"
+                    value={expNote}
+                    onChange={(e) => setExpNote(e.target.value)}
+                    placeholder="Nota #12"
+                    className="w-full min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3 text-sm"
+                  />
+                </div>
               </div>
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddExpense(false)}
-                  className="flex-1 min-h-[50px] rounded-xl border border-slate-300 font-bold text-slate-700"
+                  onClick={() => setShowExpenseEditor(false)}
+                  className="flex-1 min-h-[50px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] font-bold text-[#473b66] dark:text-[#c9bfe2]"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 min-h-[50px] rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
+                  className="flex-1 min-h-[50px] rounded-xl bg-gradient-to-r from-[#059669] to-[#10b981] hover:brightness-105 text-white font-bold"
+                >
+                  {editingExpenseId ? 'Simpan Perubahan' : 'Simpan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editingPoint && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingPoint(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#18112b]/55 backdrop-blur-sm p-4"
+        >
+          <div className="w-full max-w-sm bg-white dark:bg-[#1a142d] rounded-3xl border border-[#e3dbf5] dark:border-[#342a54] p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-xl font-extrabold text-[#1f1735] dark:text-[#f5f2ff]">
+                Edit Rekap {editingPoint.label}
+              </h2>
+              <button
+                type="button"
+                aria-label="Tutup"
+                onClick={() => setEditingPoint(null)}
+                className="min-h-[44px] min-w-[44px] rounded-xl hover:bg-[#f3eeff] dark:hover:bg-[#2a2146] text-[#473b66] dark:text-[#c9bfe2] flex items-center justify-center"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-[#6b5f87] dark:text-[#9f93be] mt-1">{editingPoint.date}</p>
+            <form onSubmit={handleSaveHistoryPoint} className="mt-4 space-y-3">
+              <div>
+                <label
+                  htmlFor="pt-orders"
+                  className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                >
+                  Jumlah Order
+                </label>
+                <input
+                  id="pt-orders"
+                  type="number"
+                  min="0"
+                  value={ptOrders}
+                  onChange={(e) => setPtOrders(e.target.value)}
+                  className="w-full min-h-[46px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base font-mono"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="pt-rev"
+                  className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                >
+                  Omzet (Rp)
+                </label>
+                <input
+                  id="pt-rev"
+                  type="number"
+                  min="0"
+                  value={ptRevenue}
+                  onChange={(e) => setPtRevenue(e.target.value)}
+                  className="w-full min-h-[46px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base font-mono"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="pt-exp"
+                  className="block text-sm font-bold text-[#473b66] dark:text-[#c9bfe2] mb-1"
+                >
+                  Pengeluaran (Rp)
+                </label>
+                <input
+                  id="pt-exp"
+                  type="number"
+                  min="0"
+                  value={ptExpense}
+                  onChange={(e) => setPtExpense(e.target.value)}
+                  className="w-full min-h-[46px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] bg-white dark:bg-[#140f24] text-[#1f1735] dark:text-[#f5f2ff] px-3.5 text-base font-mono"
+                />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingPoint(null)}
+                  className="flex-1 min-h-[48px] rounded-xl border border-[#dfd7f2] dark:border-[#342a54] font-bold text-[#473b66] dark:text-[#c9bfe2]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[48px] rounded-xl bg-gradient-to-r from-[#5b2eff] to-[#7c3aed] text-white font-bold"
                 >
                   Simpan
                 </button>
